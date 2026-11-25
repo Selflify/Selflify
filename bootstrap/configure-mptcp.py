@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 
 
@@ -57,6 +58,17 @@ def configure_host_network():
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if result.returncode and (Path("/proc") / pid).exists():
             raise RuntimeError("Cannot disable MPTCP in a running network namespace.")
+    # Legacy child containers without HostConfig.Sysctls get a fresh namespace on boot.
+    # Preserve their writable layers and reconcile policy without recreating containers.
+    source = Path(__file__).resolve().parent
+    target = Path("/usr/local/libexec/selflify-watch-mptcp.py")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source / "watch-mptcp.py", target)
+    target.chmod(0o755)
+    shutil.copyfile(source / "selflify-mptcp-watch.service",
+                    Path("/etc/systemd/system/selflify-mptcp-watch.service"))
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "enable", "--now", "selflify-mptcp-watch.service"], check=True)
     print("Host and Docker MPTCP policy applied.")
 
 
