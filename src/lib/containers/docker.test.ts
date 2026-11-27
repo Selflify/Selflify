@@ -10,6 +10,42 @@ describe("container network policy", () => {
   beforeEach(() => {
     vi.mocked(unixRequest).mockReset();
   });
+  it.each(["user", "userx", "userxx"])(
+    "encodes registry auth for %s in Docker's format",
+    async (username) => {
+      const host = "example.test";
+      const password = "test-token";
+      const expected = Buffer.from(JSON.stringify({ username, password, serveraddress: host }))
+        .toString("base64")
+        .replaceAll("+", "-")
+        .replaceAll("/", "_");
+      vi.mocked(unixRequest)
+        .mockResolvedValueOnce(
+          Object.assign(Readable.from([]), { statusCode: 404 }) as Awaited<
+            ReturnType<typeof unixRequest>
+          >,
+        )
+        .mockResolvedValueOnce(
+          Object.assign(Readable.from([]), { statusCode: 401 }) as Awaited<
+            ReturnType<typeof unixRequest>
+          >,
+        );
+
+      const image = `${host}/app@sha256:${"a".repeat(64)}`;
+      await expect(
+        createDockerRuntime("socket", "sites").prepare(
+          { id: "id", image, port: 3000, healthPath: "/", publishedAt: "now" },
+          { env: {}, registry: { host, username, password } },
+        ),
+      ).rejects.toThrow("Could not pull the image");
+      expect(unixRequest).toHaveBeenCalledWith(
+        "socket",
+        expect.stringContaining("/images/create?"),
+        expect.objectContaining({ headers: { "X-Registry-Auth": expected } }),
+      );
+    },
+  );
+
   it("pins MPTCP off on the Docker create request while preserving deployment", async () => {
     const id = "364ba140-a198-4132-b02b-6f5456ff2e4a";
     vi.mocked(unixRequest).mockImplementation(async (_socket, path) => {

@@ -44,10 +44,14 @@ export function createDockerRuntime(
       credentials?.host === host
         ? { username: credentials.username, password: credentials.password, serveraddress: host }
         : {};
+    // Docker's base64url decoder expects padding that Node omits by default.
+    const encodedAuth = Buffer.from(JSON.stringify(auth)).toString("base64url");
     const query = new URLSearchParams({ fromImage: image });
     const response = await unixRequest(socket, `${dockerApi}/images/create?${query}`, {
       method: "POST",
-      headers: { "X-Registry-Auth": Buffer.from(JSON.stringify(auth)).toString("base64url") },
+      headers: {
+        "X-Registry-Auth": encodedAuth.padEnd(Math.ceil(encodedAuth.length / 4) * 4, "="),
+      },
       timeout: 150_000,
     });
     const failure = () =>
