@@ -87,9 +87,10 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   await expectCompactForm();
   await expect(page.getByLabel("Allow stable deployments")).not.toBeChecked();
   await page.locator("#deploy-token-name").fill("Runtime smoke CI");
-  await page
-    .locator("#deploy-token-expiry")
-    .fill(new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10));
+  const expiryInput = page.getByLabel("Expiry date (UTC)");
+  const maxExpiryDate = (await expiryInput.getAttribute("max"))!;
+  expect(maxExpiryDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(expiryInput).toHaveValue(maxExpiryDate);
   await page.getByRole("button", { name: "Create token", exact: true }).click();
   const newToken = page.getByRole("textbox", { name: "New deploy token" });
   await expect(newToken).toBeVisible();
@@ -102,16 +103,17 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   await expectCompactForm();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy token" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Token copied." })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(tokenValue);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(tokenValue);
+  await expect(page.getByText("Token copied.", { exact: true })).toHaveCount(0);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download token" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("selflify-deploy-token.txt");
   expect(await readFile((await download.path())!, "utf8")).toBe(tokenValue);
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Dismiss token" }).click();
   await expect(newToken).not.toBeVisible();
+  await expect(expiryInput).toHaveValue(maxExpiryDate);
   await page.getByRole("button", { name: "Revoke", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Revoke", exact: true }).click();
   await expect(page.getByText("Preview deployments · Expires", { exact: false })).toContainText(
@@ -161,7 +163,7 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   expect((await sites.json()).result.structuredContent.sites).toEqual([
     expect.objectContaining({ slug: "app" }),
   ]);
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Dismiss token" }).click();
   await page.getByRole("button", { name: "Revoke", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Revoke", exact: true }).click();
   await expect(page.getByText("MCP read access · Expires", { exact: false })).toContainText(

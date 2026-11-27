@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { Box, Button, Flex, Grid, Heading, Input, Stack, Text } from "@chakra-ui/react";
+import { Box, CloseButton, Flex, Grid, Heading, Input, Stack, Text } from "@chakra-ui/react";
 import {
   createDeployTokenAction,
   revokeDeployTokenAction,
@@ -32,11 +32,13 @@ type PublicToken = Omit<DeployToken, "secretHash" | "siteId">;
 export function DeployTokens({
   siteSlug,
   revision,
+  maxExpiryDate,
   tokens,
   container,
 }: {
   siteSlug: string;
   revision: number;
+  maxExpiryDate: string;
   tokens: PublicToken[];
   container?: boolean;
 }) {
@@ -47,7 +49,7 @@ export function DeployTokens({
   );
   const [completedId, setCompletedId] = useState<string>();
   const [name, setName] = useState("");
-  const [expiry, setExpiry] = useState("");
+  const [expiry, setExpiry] = useState<string>();
   const [preview, setPreview] = useState(true);
   const [stable, setStable] = useState(false);
   const resultHeading = useRef<HTMLHeadingElement>(null);
@@ -95,9 +97,26 @@ export function DeployTokens({
       <Stack gap="4" mt="5">
         {issued ? (
           <Stack gap="3" p="4" rounded="lg" borderWidth="1px" borderColor="green.700">
-            <Heading size="md" tabIndex={-1} ref={resultHeading}>
-              Token created: {issuedRecord?.name ?? state.name}
-            </Heading>
+            <Flex align="center" justify="space-between" gap="3">
+              <Heading size="md" tabIndex={-1} ref={resultHeading} overflowWrap="anywhere">
+                Token created: {issuedRecord?.name ?? state.name}
+              </Heading>
+              <CloseButton
+                type="button"
+                size="sm"
+                flexShrink={0}
+                aria-label="Dismiss token"
+                onClick={() => {
+                  setCompletedId(issuedId);
+                  setName("");
+                  setExpiry(undefined);
+                  setPreview(true);
+                  setStable(false);
+                  setDeployment("preview");
+                  setMcpAccess("none");
+                }}
+              />
+            </Flex>
             {issuedRecord ? (
               <Text color="muted" fontSize="sm">
                 {tokenDetails(issuedRecord)}
@@ -117,23 +136,8 @@ export function DeployTokens({
               label="New deploy token"
               token={issued}
               filename="selflify-deploy-token.txt"
+              showCopyConfirmation={false}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              alignSelf="flex-start"
-              onClick={() => {
-                setCompletedId(issuedId);
-                setName("");
-                setExpiry("");
-                setPreview(true);
-                setStable(false);
-                setDeployment("preview");
-                setMcpAccess("none");
-              }}
-            >
-              Done
-            </Button>
           </Stack>
         ) : (
           <form action={action}>
@@ -163,7 +167,8 @@ export function DeployTokens({
                     name="expiresAt"
                     type="date"
                     w={{ base: "full", lg: "14rem" }}
-                    value={expiry}
+                    value={expiry ?? maxExpiryDate}
+                    max={maxExpiryDate}
                     onChange={(event) => setExpiry(event.target.value)}
                     required
                   />

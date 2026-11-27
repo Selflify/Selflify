@@ -9,11 +9,13 @@ export function IssuedToken({
   label,
   token,
   filename,
+  showCopyConfirmation = true,
 }: {
   id: string;
   label: string;
   token: string;
   filename: string;
+  showCopyConfirmation?: boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
@@ -65,7 +67,7 @@ export function IssuedToken({
           <Download size={14} /> Download token
         </Button>
       </Flex>
-      {copyStatus ? (
+      {copyStatus && (copyStatus === "failed" || showCopyConfirmation) ? (
         <Text role="status" fontSize="sm" color={copyStatus === "failed" ? "red.300" : "muted"}>
           {copyStatus === "copied"
             ? "Token copied."

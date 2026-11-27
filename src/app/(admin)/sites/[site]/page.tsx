@@ -11,6 +11,7 @@ import {
 import { ContainerDeploy, ContainerSettings } from "@/components/container-deploy";
 import { DeployTokens } from "@/components/deploy-tokens";
 import { getDeploymentSiteId } from "@/lib/deploy/permissions";
+import { getMaxDeployTokenExpiryDate } from "@/lib/deploy/tokens";
 import { ActionFeedbackToast } from "@/components/action-feedback-toast";
 import { DeleteSiteDialog } from "@/components/delete-site-dialog";
 import { FormField } from "@/components/form-field";
@@ -93,6 +94,7 @@ export default async function SiteDetailsPage({ params, searchParams }: SiteDeta
           <DeployTokens
             siteSlug={site.slug}
             revision={config.configRevision}
+            maxExpiryDate={getMaxDeployTokenExpiryDate()}
             container={Boolean(site.container)}
             tokens={config.deployTokens
               .filter((token) => token.siteId === getDeploymentSiteId(site))

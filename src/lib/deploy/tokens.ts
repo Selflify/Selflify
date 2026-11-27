@@ -5,6 +5,15 @@ import { readSelflifyConfig, writeSelflifyConfig } from "@/lib/config/service";
 import { ConfigConflictError, runSerializedTask } from "@/lib/operations";
 import { getDeploymentSiteId, hashDeploySecret } from "@/lib/deploy/permissions";
 
+const MAX_DEPLOY_TOKEN_LIFETIME_MS = 366 * 86400_000;
+
+export function getMaxDeployTokenExpiryDate() {
+  // The form sets expiry at 23:59:59 UTC on the selected date.
+  return new Date(Date.now() + MAX_DEPLOY_TOKEN_LIFETIME_MS - 86_399_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
 export async function createDeployToken(
   siteSlug: string,
   input: {
@@ -25,7 +34,8 @@ export async function createDeployToken(
     if (!site) throw new Error("Site not found.");
     if (!input.name.trim() || input.name.length > 80) throw new Error("Enter a token name.");
     const expiry = Date.parse(input.expiresAt);
-    if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 366 * 86400_000) {
+    const now = Date.now();
+    if (!Number.isFinite(expiry) || expiry <= now || expiry > now + MAX_DEPLOY_TOKEN_LIFETIME_MS) {
       throw new Error("Token expiry must be within the next year.");
     }
     if (
