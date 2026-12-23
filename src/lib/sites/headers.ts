@@ -10,3 +10,6 @@ export const staticCacheControl = {
 };
 
 export const headerLimits = { rules: 32, name: 128, value: 8192 };
+
+export const cspLimits = { routes: 32, files: 32, path: 512 };
+export const defaultNonceHeader = "X-CSP-Nonce";

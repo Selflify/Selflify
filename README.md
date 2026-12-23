@@ -118,6 +118,43 @@ Choose **Stable** for the main hostname and its alias, **Previews** for preview 
 
 Each site supports up to 32 rules. Use one rule per header per scope, with a single line of printable ASCII for each value. Backticks, braces and transport headers such as `Content-Length` are reserved. Rules leave the admin panel and static `/__preview_commit__/` checks unchanged.
 
+## Site Content Security Policy (CSP)
+
+Open **Configuration → Content Security Policy (CSP)**. **Send CSP header** and **Generate nonce** work independently on the stable site, its alias and previews.
+
+### Keep the policy in your HTML
+
+Leave **Send CSP header** off, turn **Generate nonce** on and list `/index.html` under **Static files**. Put the policy in the head before the scripts it controls.
+
+```html
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-CSP_NONCE'" />
+<script nonce="CSP_NONCE" src="/app.js"></script>
+```
+
+Selflify replaces the marker in both the meta tag and the script, and sends the same value in the nonce response header. It adds no CSP header. Turning off **Send CSP header** preserves previously saved policies for later use.
+
+### Send a policy from Selflify
+
+Turn on **Send CSP header**. Leave **Default policy** empty to configure just a few routes. Choose **Add route** to enter a path and its complete replacement policy, then **Save CSP**. Remove conflicting CSP or nonce header rules from **Response headers** first.
+
+| Setting        | Example                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Default policy | `default-src 'self'; object-src 'none'; base-uri 'self'`                                                              |
+| Route          | `/signin`                                                                                                             |
+| Route policy   | `default-src 'self'; script-src 'self' 'nonce-CSP_NONCE'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` |
+
+An exact path wins over the longest matching prefix such as `/account/*`, then the default applies. Paths are case-sensitive and exclude the query string. The server checks the original URL before SPA fallback. Client-side navigation within an already loaded document keeps its existing CSP until the next document request.
+
+Use `'nonce-CSP_NONCE'` in the default or route policy. The editor also accepts `script-src CSP_NONCE` and expands it to `script-src 'nonce-CSP_NONCE'` on save. This shorthand applies only to the Selflify policy editor. In HTML, use the full nonce source shown above.
+
+For the example above, enable **Generate nonce** and list `/index.html` in **Static files**. Enter one deploy-relative file path per line. Put `nonce="CSP_NONCE"` on each trusted script or style that needs the nonce. Caddy replaces every literal `CSP_NONCE` in the selected file on the way out, including when `/signin` serves `/index.html`. Use only trusted build files. Deployed files stay unchanged.
+
+The same value appears in the policy and the response header, which defaults to `X-CSP-Nonce`. Each separate HTTP request gets its own value, including requests for separate JS files. A selected file or a policy containing `'nonce-CSP_NONCE'` makes the response `private, no-store` even with a custom cache rule. A nonce in the default policy therefore also disables caching for assets covered by that policy.
+
+For containers, Selflify sends the generated value to the app in the `X-CSP-Nonce` request header on routes with a nonce source. With only **Generate nonce** enabled, the container receives a nonce on every request and keeps its own policy. The app must insert it in trusted markup itself. **Nonce header** controls the response header.
+
+The Selflify Caddy module ships in the Caddy, panel and deploy-init images. Rebuild or update them together before enabling CSP. A host-side Caddy binary used for validation or serving needs the same `http.handlers.selflify_csp` module.
+
 ## Deploy static builds
 
 Create a deploy token in the site Configuration screen and upload your build with the Selflify CLI. See [HTTPS deployments](docs/https-deploy.md) for CI setup, Docker isolation, storage and limits.

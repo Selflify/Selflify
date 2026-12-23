@@ -16,6 +16,7 @@ import { ActionFeedbackToast } from "@/components/action-feedback-toast";
 import { DeleteSiteDialog } from "@/components/delete-site-dialog";
 import { FormField } from "@/components/form-field";
 import { FormSubmitButton } from "@/components/form-submit-button";
+import { SiteCspSettings } from "@/components/site-csp";
 import { SiteDeployCard } from "@/components/site-deploy-card";
 import { SiteDeployInventory } from "@/components/site-deploy-inventory";
 import { SiteResponseHeaders } from "@/components/site-response-headers";
@@ -261,6 +262,14 @@ export default async function SiteDetailsPage({ params, searchParams }: SiteDeta
               </Stack>
             </form>
           </Box>
+
+          <SiteCspSettings
+            key={`csp:${site.slug}:${config.configRevision}`}
+            siteSlug={site.slug}
+            revision={config.configRevision}
+            csp={site.csp}
+            container={Boolean(site.container)}
+          />
 
           <SiteResponseHeaders
             key={`${site.slug}:${config.configRevision}`}

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { siteCspSchema } from "@/lib/config/csp";
 import { responseHeadersSchema } from "@/lib/config/response-headers";
 import type { SelflifyConfig, SiteConfig } from "@/lib/config/schema";
 import {
@@ -216,23 +217,54 @@ function getSitePreviewWildcardHost(config: SelflifyConfig, site: SiteConfig): s
   return `*.${site.slug}.${config.server.domain}`;
 }
 
-function renderResponseHeaders(site: SiteConfig, scope: "stable" | "preview"): string {
-  if (!site.responseHeaders?.length) return "";
+function renderSiteHandlers(site: SiteConfig, scope: "stable" | "preview"): string {
+  const handlers: string[] = [];
+  const release = scope === "stable" ? site.container?.active : undefined;
+  if (site.csp && (site.csp.headerEnabled !== false || site.csp.nonce)) {
+    const { headerEnabled, defaultPolicy, routes, nonce } = siteCspSchema.parse(site.csp);
+    // Resolve file_server's implicit directory index before comparing the allowlist.
+    if (nonce && !release) {
+      handlers.push(
+        "@nonceIndex {",
+        "    path */",
+        "    file {path}index.html {path}index.txt",
+        "}",
+        "rewrite @nonceIndex {http.matchers.file.relative}",
+      );
+    }
+    handlers.push("selflify_csp {");
+    if (release) handlers.push("    proxy");
+    if (headerEnabled !== false) {
+      if (defaultPolicy) handlers.push(`    default \`${defaultPolicy}\``);
+      for (const rule of routes) {
+        handlers.push(`    route ${rule.path} \`${rule.policy}\``);
+      }
+    }
+    if (nonce) handlers.push(`    nonce ${nonce.header} ${nonce.files.join(" ")}`);
+    handlers.push("}");
+  }
 
+  // Deferred site headers run inside the CSP handler so a cache override cannot
+  // make a nonce response reusable. The marker branch bypasses both handlers.
   const rules = responseHeadersSchema
-    .parse(site.responseHeaders)
+    .parse(site.responseHeaders ?? [])
     .filter((rule) => rule.scope === "all" || rule.scope === scope);
-  if (!rules.length) return "";
+  if (rules.length) {
+    handlers.push("header {");
+    for (const { name, value } of rules) {
+      handlers.push(value === null ? `    -${name}` : `    >${name} \`${value}\``);
+    }
+    handlers.push("}");
+  }
 
-  // Defer changes until after the static cache rules or upstream response headers.
-  const lines = rules.map(({ name, value }) =>
-    value === null ? `        -${name}` : `        >${name} \`${value}\``,
-  );
-  const proxy = scope === "stable" && site.container?.active;
-  const directive = proxy
-    ? "    header"
-    : "    @siteResponses not path /__preview_commit__/*\n    header @siteResponses";
-  return `\n${directive} {\n${lines.join("\n")}\n    }`;
+  const target = release
+    ? `reverse_proxy ${containerHostname(release.id)}:${release.port}`
+    : "import spa_files";
+  if (!handlers.length) return target;
+  if (release) handlers.push(target);
+  return `${release ? "route" : target} {
+        ${handlers.join("\n        ")}
+    }`;
 }
 
 function renderStableHostBlock(
@@ -243,23 +275,23 @@ function renderStableHostBlock(
 ): string {
   const previewRoot = path.join(getEffectivePreviewRoot(config), site.slug).replace(/\\/g, "/");
   const stableHosts = hosts.map(withDevScheme).join(", ");
-  const headers = renderResponseHeaders(site, "stable");
+  const handlers = renderSiteHandlers(site, "stable");
 
   const release = site.container?.active;
   if (release) {
     const tls = useManagedTls ? "    import tls_cf\n" : "";
     return `${stableHosts} {
-${tls}    import common_headers${headers}
-    reverse_proxy ${containerHostname(release.id)}:${release.port}
+${tls}    import common_headers
+    ${handlers}
 }
 `;
   }
 
   return `${stableHosts} {
-${renderCommonSiteImports(useManagedTls)}${headers}
+${renderCommonSiteImports(useManagedTls)}
 
     root * ${previewRoot}/${site.mainBranch}
-    import spa_files
+    ${handlers}
 }
 `;
 }
@@ -303,10 +335,10 @@ function renderPreviewBlock(config: SelflifyConfig, site: SiteConfig): string {
   const previewHost = getSitePreviewWildcardHost(config, site);
 
   return `${withDevScheme(previewHost)} {
-    import common_site${renderResponseHeaders(site, "preview")}
+    import common_site
 
 ${authBlock}    root * ${previewRoot}/{labels.3}
-    import spa_files
+    ${renderSiteHandlers(site, "preview")}
 }
 `;
 }
@@ -462,8 +494,11 @@ ${renderCommonSiteImports(usesManagedTls)}
             file_server
         }
         handle {
-            try_files {path} {path}/ /index.html
-            file_server
+            route {
+                try_files {path} {path}/ /index.html
+                {block}
+                file_server
+            }
         }
     }
 }

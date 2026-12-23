@@ -8,7 +8,7 @@ import { siteConfigSchema } from "@/lib/config/schema";
 import { createDefaultConfig, readSelflifyConfig, writeSelflifyConfig } from "@/lib/config/service";
 import { ConfigConflictError, runConfigOperation } from "@/lib/operations";
 import { ensureSiteDirectories, removeSiteDirectory } from "@/lib/sites/service";
-import { updateSiteResponseHeaders } from "@/lib/use-cases/sites";
+import { updateSiteCsp, updateSiteResponseHeaders } from "@/lib/use-cases/sites";
 
 const tempDirs: string[] = [];
 const originalEnv = { ...process.env };
@@ -195,6 +195,55 @@ describe.sequential("runConfigOperation", () => {
     await updateSiteResponseHeaders("app", [], 1);
     expect((await readSelflifyConfig()).sites[0].responseHeaders).toBeUndefined();
     expect(await fs.readFile(paths.caddyConfigPath, "utf8")).not.toContain("X-Site");
+  });
+
+  it("checks revisions, rejects conflicting rules and rolls back CSP changes on reload failure", async () => {
+    const root = await makeTempDir();
+    const fakeCaddy = await writeFakeCaddyBinary(root);
+    const paths = createSiteConfigPaths(root);
+    applyTestEnv({ ...paths, ...fakeCaddy, caddyBinaryPath: fakeCaddy.binaryPath });
+    const config = createDefaultConfig();
+    config.sites = ["app", "other"].map((slug) =>
+      siteConfigSchema.parse({
+        slug,
+        name: slug,
+        mainBranch: "stable",
+        createdAt: config.updatedAt,
+        updatedAt: config.updatedAt,
+      }),
+    );
+    await writeSelflifyConfig(config);
+    const reload = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal("fetch", reload);
+
+    const csp = {
+      defaultPolicy: "default-src 'self'",
+      routes: [{ path: "/signin", policy: "script-src 'nonce-CSP_NONCE'" }],
+      nonce: { header: "X-Site-Nonce", files: ["/index.html"] },
+    };
+    await updateSiteCsp("app", csp, 0);
+    const saved = await readSelflifyConfig();
+    expect(saved.configRevision).toBe(1);
+    expect(saved.sites[0].csp).toEqual(csp);
+    expect(saved.sites[1]).toEqual(config.sites[1]);
+    const rendered = await fs.readFile(paths.caddyConfigPath, "utf8");
+    expect(rendered.match(/selflify_csp \{/g)).toHaveLength(2);
+    expect(rendered).toContain("nonce X-Site-Nonce /index.html");
+
+    await expect(updateSiteCsp("app", null, 0)).rejects.toBeInstanceOf(ConfigConflictError);
+    const rules = [{ name: "x-site-nonce", scope: "all" as const, value: null }];
+    await expect(updateSiteResponseHeaders("app", rules, 1)).rejects.toThrow("Response headers");
+    expect(reload).toHaveBeenCalledOnce();
+    reload.mockResolvedValueOnce(new Response("reload failed", { status: 500 }));
+    await expect(updateSiteCsp("app", null, 1)).rejects.toThrow("reload failed");
+    expect((await readSelflifyConfig()).sites[0].csp).toEqual(csp);
+    expect(await fs.readFile(paths.caddyConfigPath, "utf8")).toBe(rendered);
+
+    await updateSiteCsp("app", null, 1);
+    expect((await readSelflifyConfig()).sites[0].csp).toBeUndefined();
+    expect(await fs.readFile(paths.caddyConfigPath, "utf8")).not.toContain("selflify_csp");
+    await updateSiteResponseHeaders("app", rules, 2);
+    await expect(updateSiteCsp("app", csp, 3)).rejects.toThrow("Response headers");
   });
 
   it("rejects stale revisions with a conflict error", async () => {

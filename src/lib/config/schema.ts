@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { siteCspSchema, validateSiteCspHeaders } from "@/lib/config/csp";
 import { responseHeadersSchema } from "@/lib/config/response-headers";
 import { containerConfigSchema } from "@/lib/containers/schema";
 import { isValidHostname, normalizeHostname } from "@/lib/utils/hostname";
@@ -51,6 +52,7 @@ export const siteConfigSchema = z.object({
   stableAliasAutoTls: z.boolean().default(false),
   stableAliasUseCloudflare: z.boolean().default(true),
   responseHeaders: responseHeadersSchema.optional(),
+  csp: siteCspSchema.optional(),
   previewAuth: previewAuthSchema.default({
     enabled: false,
     login: null,
@@ -58,7 +60,7 @@ export const siteConfigSchema = z.object({
   }),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-});
+}).superRefine(validateSiteCspHeaders);
 
 export const operationStatusSchema = z.enum(["idle", "success", "partial", "failed"]);
 

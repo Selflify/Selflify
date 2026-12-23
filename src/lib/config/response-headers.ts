@@ -14,23 +14,25 @@ const transportHeaders = new Set([
   "upgrade",
 ]);
 
+export const responseHeaderNameSchema = z
+  .string()
+  .max(headerLimits.name)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Enter a header name such as Cache-Control.")
+  .refine((name) => !transportHeaders.has(name.toLowerCase()), {
+    message: "The HTTP server manages this header.",
+  });
+
+// Caddy expands placeholders even in quoted tokens. Only allow literal, single-line values.
+export const responseHeaderValueSchema = z
+  .string()
+  .max(headerLimits.value)
+  .regex(/^[ -~]*$/, "Use a single line of printable ASCII for the header value.")
+  .regex(/^[^`{}]*$/, "Header values cannot contain backticks or braces.")
+  .trim();
+
 const responseHeaderSchema = z.object({
-  name: z
-    .string()
-    .max(headerLimits.name)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Enter a header name such as Cache-Control.")
-    .refine((name) => !transportHeaders.has(name.toLowerCase()), {
-      message: "The HTTP server manages this header.",
-    }),
-  // Caddy expands placeholders even in quoted tokens. Only allow literal, single-line values.
-  value: z
-    .string()
-    .max(headerLimits.value)
-    .regex(/^[ -~]*$/, "Use a single line of printable ASCII for the header value.")
-    .regex(/^[^`{}]*$/, "Header values cannot contain backticks or braces.")
-    .trim()
-    .min(1, "Enter a value or choose Omit.")
-    .nullable(),
+  name: responseHeaderNameSchema,
+  value: responseHeaderValueSchema.min(1, "Enter a value or choose Omit.").nullable(),
   scope: z.enum(["all", "stable", "preview"]),
 });
 

@@ -1,7 +1,9 @@
 FROM caddy:builder AS caddy-builder
 
+COPY docker/caddy/csp /src/csp
 RUN xcaddy build \
-    --with github.com/caddy-dns/cloudflare@v0.2.4
+    --with github.com/caddy-dns/cloudflare@v0.2.4 \
+    --with github.com/Selflify/Selflify/docker/caddy/csp=/src/csp
 
 FROM node:24.22.2-alpine AS base
 

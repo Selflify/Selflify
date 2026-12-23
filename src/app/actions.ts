@@ -10,6 +10,7 @@ import {
   clearSetupAccess,
   grantSetupAccess,
 } from "@/lib/auth/setup-access";
+import type { SiteCsp } from "@/lib/config/csp";
 import type { ResponseHeader } from "@/lib/config/response-headers";
 import { deployNamePattern, siteSlugPattern } from "@/lib/config/schema";
 import {
@@ -25,6 +26,7 @@ import {
   deleteSiteDeploy,
   resetSitePreviewAccess,
   updateSite,
+  updateSiteCsp,
   updateSiteResponseHeaders,
   updateSiteStableAlias,
   updateSitePreviewAccess,
@@ -320,6 +322,34 @@ export async function updateSiteResponseHeadersAction(
   }
 
   redirectWith(`/sites/${siteSlug}?view=configuration`, "notice", "Response headers saved.");
+}
+
+export async function updateSiteCspAction(
+  siteSlug: string,
+  revision: number,
+  input: SiteCsp | null,
+): Promise<string> {
+  await requireAdminSession();
+  if (!Number.isSafeInteger(revision) || revision < 0) return new ConfigConflictError().message;
+
+  try {
+    await updateSiteCsp(siteSlug, input, revision);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const { path, message } = error.issues[0];
+      if (path[0] === "routes" && typeof path[1] === "number") {
+        return `Route ${path[1] + 1}. ${message}`;
+      }
+      if (path[0] === "nonce" && typeof path[2] === "number") {
+        return `File ${path[2] + 1}. ${message}`;
+      }
+      return message;
+    }
+    if (error instanceof ConfigConflictError) return error.message;
+    return "Could not save CSP. Check the operation status.";
+  }
+
+  redirectWith(`/sites/${siteSlug}?view=configuration`, "notice", "CSP settings saved.");
 }
 
 export async function updateSitePreviewAccessAction(siteSlug: string, formData: FormData) {

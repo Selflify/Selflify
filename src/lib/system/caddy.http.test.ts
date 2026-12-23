@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
 
 import { hashSync } from "bcryptjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -34,12 +35,28 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
       { host: "branch.private.example.test", directory: "private/branch", protected: true },
     ];
 
-    function request(host: string, urlPath: string, authenticated = false) {
+    const template = '<script nonce="CSP_NONCE"></script><style nonce="CSP_NONCE"></style>';
+    const frontendHtml = `<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-CSP_NONCE'">
+<script nonce="CSP_NONCE">document.title = "trusted"</script><script>document.title = "untrusted"</script>`;
+    const longFile = "a".repeat(32764) + "CSP_NONCECSP_NONCE{{.Host}}CSP_N";
+    const signInPolicy = "script-src 'nonce-CSP_NONCE'; style-src 'nonce-CSP_NONCE'";
+    const defaultPolicy = "default-src 'self'";
+
+    function request(
+      host: string,
+      urlPath: string,
+      authenticated = false,
+      extra: Record<string, string> = {},
+    ) {
       return new Promise<Response>((resolve, reject) => {
         const req = http.get(
           `${origin}${urlPath}`,
           {
-            headers: { Host: host, ...(authenticated ? { Authorization: authorization } : {}) },
+            headers: {
+              Host: host,
+              ...extra,
+              ...(authenticated ? { Authorization: authorization } : {}),
+            },
             signal: AbortSignal.timeout(2000),
           },
           (response) => {
@@ -100,10 +117,63 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         { name: "X-Robots-Tag", value: null, scope: "stable" },
         { name: "Referrer-Policy", value: "no-referrer", scope: "preview" },
       ];
+      for (const deploy of ["stable", "branch"]) {
+        const root = path.join(tempDir, "sites/secure", deploy, ".selflify/current");
+        await fs.mkdir(path.join(root, "__preview_commit__"), { recursive: true });
+        await fs.writeFile(path.join(root, "__preview_commit__", sha), "CSP_NONCE");
+        await fs.writeFile(path.join(root, "index.html"), template);
+        await fs.writeFile(path.join(root, "app.js"), "CSP_NONCE");
+        await fs.writeFile(path.join(root, "selected.js"), longFile);
+        await fs.mkdir(path.join(root, "docs"));
+        await fs.writeFile(path.join(root, "docs/index.html"), template);
+        await fs.mkdir(path.join(root, "notes"));
+        await fs.writeFile(path.join(root, "notes/index.txt"), "CSP_NONCE");
+      }
+      config.sites.push({
+        ...config.sites[1],
+        slug: "secure",
+        stableAlias: "secure-alias.example.test",
+        responseHeaders: [{ name: "Cache-Control", value: "public", scope: "all" }],
+        csp: {
+          defaultPolicy,
+          routes: [
+            { path: "/signin", policy: signInPolicy },
+            { path: "/shorthand", policy: "script-src CSP_NONCE; style-src CSP_NONCE" },
+            { path: "/account/*", policy: "script-src 'self'" },
+            { path: "/account/edit/*", policy: "script-src 'none'" },
+            { path: "/account/edit/me", policy: signInPolicy },
+          ],
+          nonce: {
+            header: "X-App-Nonce",
+            files: ["/index.html", "/docs/index.html", "/notes/index.html", "/selected.js"],
+          },
+        },
+      });
+      for (const slug of ["frontend", "paused"]) {
+        const root = path.join(tempDir, "sites", slug, "stable");
+        await fs.mkdir(root, { recursive: true });
+        await fs.writeFile(path.join(root, "index.html"), frontendHtml);
+        await fs.writeFile(path.join(root, "app.js"), "CSP_NONCE");
+        config.sites.push({
+          ...config.sites[0],
+          slug,
+          stableAlias: null,
+          responseHeaders: [],
+          csp: {
+            ...(slug === "paused" && { headerEnabled: false, defaultPolicy }),
+            routes: slug === "paused" ? [{ path: "/signin", policy: signInPolicy }] : [],
+            nonce: { header: "X-CSP-Nonce", files: ["/index.html"] },
+          },
+        });
+      }
       const releaseId = "cccccccc-cccc-4ccc-accc-cccccccccccc";
       config.sites.push({
         ...config.sites[0],
         slug: "proxy",
+        csp: {
+          routes: [{ path: "/signin", policy: signInPolicy }],
+          nonce: { header: "X-CSP-Nonce", files: ["/index.html"] },
+        },
         stableAlias: "proxy-alias.example.test",
         stableAliasAutoTls: false,
         responseHeaders: [
@@ -123,6 +193,12 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
           },
         },
       });
+      config.sites.push({
+        ...config.sites.at(-1)!,
+        slug: "frontend-proxy",
+        stableAlias: null,
+        csp: { routes: [], nonce: { header: "X-App-Nonce", files: ["/index.html"] } },
+      });
       // Disable the admin listener and serve a local upstream for the generated reverse proxy.
       const rendered = generateCaddyfile(config).replace(
         /    admin [^\n]+ \{\n[^}]+\}/,
@@ -132,10 +208,16 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
 :8080 {
     header X-Upstream original
     header Cache-Control public
+    header Content-Security-Policy "frame-ancestors 'none'"
+    respond /signin "{http.request.header.X-CSP-Nonce} CSP_NONCE"
+    respond /unmatched "upstream:{http.request.header.X-CSP-Nonce}"
     respond "container"
 }
 `;
       await fs.writeFile(path.join(tempDir, "Caddyfile"), rendered + upstream);
+      // Exercise the same custom Caddy binary used in production.
+      const build = await exec("docker", ["build", "-q", "-f", "docker/caddy/Dockerfile", "."]);
+      const image = build.stdout.trim();
       const started = await exec("docker", [
         "run",
         "--rm",
@@ -146,7 +228,7 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         `${containerHostname(releaseId)}:127.0.0.1`,
         "-v",
         `${tempDir}:/fixtures`,
-        "caddy:2.10.2-alpine",
+        image,
         "caddy",
         "run",
         "--config",
@@ -169,7 +251,7 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         },
         { timeout: 10000, interval: 100 },
       );
-    }, 30000);
+    }, 20 * 60_000); // A cold xcaddy build downloads and compiles the full dependency tree.
 
     afterAll(async () => {
       if (containerId) await exec("docker", ["stop", "-t", "1", containerId]);
@@ -194,6 +276,122 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
           preview ? "no-referrer" : "strict-origin-when-cross-origin",
         );
       }
+    });
+
+    it.each(["secure.example.test", "secure-alias.example.test", "branch.secure.example.test"])(
+      "uses the original route and the resolved file for %s",
+      async (host) => {
+        const seen = new Set<string>();
+        for (const [url, policy] of [
+          ["/signin?next=/", signInPolicy],
+          ["/signin", signInPolicy],
+          ["/shorthand", signInPolicy],
+          ["/signin/other", defaultPolicy],
+          ["/", defaultPolicy],
+          ["/index.html", defaultPolicy],
+          ["/docs/", defaultPolicy],
+          ["/account/profile", "script-src 'self'"],
+          ["/account/edit/name", "script-src 'none'"],
+          ["/account/edit/me", signInPolicy],
+        ]) {
+          const response = await request(host, url, true, {
+            Range: "bytes=0-4",
+            "If-None-Match": "*",
+            "X-App-Nonce": "client",
+          });
+          expect(response.status).toBe(200);
+          const nonce = response.headers.get("x-app-nonce")!;
+          expect(nonce).toMatch(/^[a-zA-Z0-9+/]{24}$/);
+          expect(seen.has(nonce)).toBe(false);
+          seen.add(nonce);
+          expect(response.headers.has("x-csp-nonce")).toBe(false);
+          expect(response.headers.get("content-security-policy")).toBe(
+            policy.replaceAll("CSP_NONCE", nonce),
+          );
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
+          expect(response.headers.has("etag")).toBe(false);
+          expect(response.headers.has("last-modified")).toBe(false);
+          expect(await response.text()).toBe(template.replaceAll("CSP_NONCE", nonce));
+        }
+        const js = await request(host, "/app.js", true);
+        expect(js.headers.get("cache-control")).toBe("public");
+        expect(js.headers.has("x-app-nonce")).toBe(false);
+        expect(await js.text()).toBe("CSP_NONCE");
+        const text = await request(host, "/notes/", true);
+        expect(text.headers.has("x-app-nonce")).toBe(false);
+        expect(await text.text()).toBe("CSP_NONCE");
+        const marker = await request(host, markerPath, true);
+        expect(marker.headers.has("content-security-policy")).toBe(false);
+        expect(marker.headers.has("x-app-nonce")).toBe(false);
+        expect(await marker.text()).toBe("CSP_NONCE");
+      },
+    );
+
+    it.each(["frontend.example.test", "paused.example.test"])(
+      "leaves CSP in the frontend and replaces the same nonce in meta and script on %s",
+      async (host) => {
+        let previous = "";
+        for (const url of ["/", "/signin", "/signin"]) {
+          const response = await request(host, url);
+          expect(response.status).toBe(200);
+          expect(response.headers.has("content-security-policy")).toBe(false);
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
+          const nonce = response.headers.get("x-csp-nonce")!;
+          expect(nonce).toMatch(/^[a-zA-Z0-9+/]{24}$/);
+          expect(nonce).not.toBe(previous);
+          expect(await response.text()).toBe(frontendHtml.replaceAll("CSP_NONCE", nonce));
+          previous = nonce;
+        }
+        const js = await request(host, "/app.js");
+        expect(js.headers.has("content-security-policy")).toBe(false);
+        expect(js.headers.has("x-csp-nonce")).toBe(false);
+        expect(js.headers.get("cache-control")).toContain("immutable");
+        expect(await js.text()).toBe("CSP_NONCE");
+      },
+    );
+
+    it("lets a container own the policy while supplying a fresh nonce", async () => {
+      const response = await request("frontend-proxy.example.test", "/signin", false, {
+        "X-CSP-Nonce": "client",
+      });
+      const nonce = response.headers.get("x-app-nonce")!;
+      expect(nonce).toMatch(/^[a-zA-Z0-9+/]{24}$/);
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+      expect(await response.text()).toBe(`${nonce} CSP_NONCE`);
+    });
+
+    it("replaces markers across chunks before compression and preserves literal template syntax", async () => {
+      const host = "branch.secure.example.test";
+      expect((await request(host, "/signin")).status).toBe(401);
+      const response = await request(host, "/selected.js", true, { "Accept-Encoding": "gzip" });
+      expect(response.headers.get("content-encoding")).toBe("gzip");
+      const nonce = response.headers.get("x-app-nonce")!;
+      const body = gunzipSync(Buffer.from(await response.arrayBuffer())).toString();
+      expect(body).toBe(longFile.replaceAll("CSP_NONCE", nonce));
+      expect(
+        await fs.readFile(
+          path.join(tempDir, "sites/secure/branch/.selflify/current/selected.js"),
+          "utf8",
+        ),
+      ).toBe(longFile);
+    });
+
+    it("supplies the nonce to the container without rewriting dynamic content", async () => {
+      const response = await request("proxy.example.test", "/signin", false, {
+        "X-CSP-Nonce": "client",
+      });
+      const nonce = response.headers.get("x-csp-nonce")!;
+      expect(nonce).toMatch(/^[a-zA-Z0-9+/]{24}$/);
+      expect(response.headers.get("content-security-policy")).toBe(
+        signInPolicy.replaceAll("CSP_NONCE", nonce),
+      );
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.text()).toBe(`${nonce} CSP_NONCE`);
+      const other = await request("proxy.example.test", "/unmatched", false, {
+        "X-CSP-Nonce": "client",
+      });
+      expect(other.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+      expect(await other.text()).toBe("upstream:");
     });
 
     it("keeps other sites on the original defaults", async () => {

@@ -11,6 +11,7 @@ import {
   setupAction,
   unlockSetupAccessAction,
   updateSiteAction,
+  updateSiteCspAction,
   updateSiteResponseHeadersAction,
   updateSiteStableAliasAction,
   updateSitePreviewAccessAction,
@@ -614,6 +615,17 @@ describe("server actions", () => {
     expect(redirectMock).toHaveBeenCalledWith(
       "/sites/app?view=configuration&notice=Stable+alias+removed+for+app.",
     );
+  });
+
+  it("requires an admin, valid revision and safe CSP before changing a site", async () => {
+    const message = await updateSiteCspAction("app", 2, {
+      routes: [{ path: "/signin", policy: "{env.KEY}" }],
+    });
+    expect(message).toContain("Route 1");
+    expect(message).not.toContain("env.KEY");
+    expect(await updateSiteCspAction("app", -1, null)).toContain("Reload");
+    expect(requireAdminSession).toHaveBeenCalledTimes(2);
+    expect(runConfigOperation).not.toHaveBeenCalled();
   });
 
   it("rejects unsafe response headers before applying a config change", async () => {

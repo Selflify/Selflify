@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
+import { siteCspSchema, type SiteCsp } from "@/lib/config/csp";
 import { responseHeadersSchema, type ResponseHeader } from "@/lib/config/response-headers";
 import { getDeploymentSiteId } from "@/lib/deploy/permissions";
-import { type SiteConfig } from "@/lib/config/schema";
+import { siteConfigSchema, type SiteConfig } from "@/lib/config/schema";
 import {
   ConfigConflictError,
   type ConfigOperationContext,
@@ -269,24 +270,49 @@ export async function updateSite(
   });
 }
 
+async function updateSiteHeaders(
+  siteSlug: string,
+  expectedRevision: number,
+  label: "response-headers" | "csp",
+  update: (site: SiteConfig) => void,
+): Promise<void> {
+  await runConfigOperation({
+    label: `update-site-${label}:${siteSlug}`,
+    expectedRevision,
+    mutate: async (draft) => {
+      const site = draft.sites.find((entry) => entry.slug === siteSlug);
+      if (!site) throw new Error("Site not found.");
+
+      update(site);
+      // Check conflicts between the two editors before writing the Caddyfile.
+      siteConfigSchema.parse(site);
+      site.updatedAt = new Date().toISOString();
+      return { config: draft, result: undefined };
+    },
+  });
+}
+
 export async function updateSiteResponseHeaders(
   siteSlug: string,
   rules: ResponseHeader[],
   expectedRevision: number,
 ): Promise<void> {
   const headers = responseHeadersSchema.parse(rules);
-  await runConfigOperation({
-    label: `update-site-response-headers:${siteSlug}`,
-    expectedRevision,
-    mutate: async (draft) => {
-      const site = draft.sites.find((entry) => entry.slug === siteSlug);
-      if (!site) throw new Error("Site not found.");
+  return updateSiteHeaders(siteSlug, expectedRevision, "response-headers", (site) => {
+    if (headers.length) site.responseHeaders = headers;
+    else delete site.responseHeaders;
+  });
+}
 
-      if (headers.length) site.responseHeaders = headers;
-      else delete site.responseHeaders;
-      site.updatedAt = new Date().toISOString();
-      return { config: draft, result: undefined };
-    },
+export async function updateSiteCsp(
+  siteSlug: string,
+  input: SiteCsp | null,
+  expectedRevision: number,
+): Promise<void> {
+  const csp = siteCspSchema.nullable().parse(input);
+  return updateSiteHeaders(siteSlug, expectedRevision, "csp", (site) => {
+    if (csp) site.csp = csp;
+    else delete site.csp;
   });
 }
 
