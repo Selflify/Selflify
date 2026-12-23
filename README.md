@@ -280,6 +280,12 @@ pull them without `docker login`.
 The GitHub deploy workflow does not seed runtime config anymore. It expects the server to be bootstrapped
 already, with `runtime/selflify.config.json` and `runtime/Caddyfile` persisted on disk.
 
+For production deployments, GitHub Actions sets `SELFLIFY_IMAGE_TAG=sha-<commit>` in the server's
+`.env` so all services use the same release. The workflow checks the CSP module in the published
+panel, deploy-init and Caddy images. After Compose starts the stack, it verifies each service's
+image tag, image ID and state, including the completed deploy-init job and the optional container
+runner when enabled. Fresh installations default to the `stable` tag.
+
 What still happens in the UI after bootstrap:
 
 - on your computer, run `ssh -N -L 8080:127.0.0.1:80 user@server` and open `http://127.0.0.1:8080/setup`

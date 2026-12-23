@@ -180,6 +180,17 @@ jobs:
           cache-from: type=gha,scope=selflify-caddy
           cache-to: type=gha,mode=max,scope=selflify-caddy
 
+      - name: Verify CSP support in the published Caddy binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for image in selflify selflify-deploy-init selflify-caddy; do
+            echo "Checking $image"
+            docker run --rm --network none --entrypoint /usr/bin/caddy \
+              "ghcr.io/selflify/$image:sha-${GITHUB_SHA}" list-modules |
+              grep -Fx 'http.handlers.selflify_csp'
+          done
+
   publish-bootstrap:
     needs: build-images
     runs-on: ubuntu-latest
@@ -443,6 +454,7 @@ jobs:
           umask 077
           cat <<EOF > .env.production
           AUTH_SECRET=${AUTH_SECRET}
+          SELFLIFY_IMAGE_TAG=sha-${GITHUB_SHA}
           SELFLIFY_PREVIEW_TTL_DAYS=${SELFLIFY_PREVIEW_TTL_DAYS}
           SELFLIFY_ORPHAN_TTL_DAYS=${SELFLIFY_ORPHAN_TTL_DAYS}
           SELFLIFY_CLEANUP_INTERVAL_SECONDS=${SELFLIFY_CLEANUP_INTERVAL_SECONDS}
@@ -474,6 +486,7 @@ jobs:
 
           python3 bootstrap/merge-deploy-env.py
 
+          export SELFLIFY_IMAGE_TAG='sha-${{ github.sha }}'
           if [ -f runtime/enable-containers ]; then
             export COMPOSE_PROFILES=containers
             SELFLIFY_DOCKER_IMAGE_ROOT="$(python3 bootstrap/docker-image-root.py)"
@@ -486,6 +499,21 @@ jobs:
             sudo -n python3 bootstrap/configure-mptcp.py
           fi
           docker compose up -d --remove-orphans
+          services=$(docker compose config --services)
+          for service in $services; do
+            # Include the completed deploy-init job as well as running services.
+            container=$(docker compose ps --all --quiet "$service")
+            info=$(docker inspect --format '{{.Config.Image}} {{.Image}} {{.State.Status}}:{{.State.ExitCode}}' "$container")
+            read -r ref actual state <<< "$info"
+            expected=$(docker image inspect --format '{{.Id}}' "$ref")
+            required_state=running:0
+            if [ "$service" = deploy-init ]; then required_state=exited:0; fi
+            if [[ "$ref" != *":$SELFLIFY_IMAGE_TAG" || "$actual" != "$expected" || "$state" != "$required_state" ]]; then
+              echo "Unexpected image or state for $service: $info" >&2
+              exit 1
+            fi
+            echo "Verified $service: $ref ($actual)"
+          done
           bash bootstrap/verify-mptcp-disabled.sh -f docker-compose.yml
           docker compose ps
           EOF
