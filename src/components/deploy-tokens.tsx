@@ -8,9 +8,16 @@ import {
   type DeployTokenActionState,
 } from "@/app/deploy-actions";
 import { FormField } from "@/components/form-field";
+import { FormSelect } from "@/components/form-select";
 import { FormSubmitButton } from "@/components/form-submit-button";
 import { IssuedToken } from "@/components/issued-token";
 import type { DeployToken } from "@/lib/config/schema";
+
+const mcpPermissions = [
+  { value: "read", label: "Read only" },
+  { value: "write", label: "Read and change settings" },
+];
+const optionalMcpPermissions = [{ value: "none", label: "No MCP access" }, ...mcpPermissions];
 
 const scopeLabels: Record<DeployToken["scopes"][number], string> = {
   "preview:write": "Preview deployments",
@@ -56,6 +63,7 @@ export function DeployTokens({
   const nameInput = useRef<HTMLInputElement>(null);
   const [deployment, setDeployment] = useState("preview");
   const [mcpAccess, setMcpAccess] = useState("none");
+  const mcpOnly = container && deployment === "none";
   const [activity, setActivity] = useState<{
     usage: Record<string, string | null>;
     events: Array<{ deploy: string; state: string; at: string }>;
@@ -226,23 +234,13 @@ export function DeployTokens({
               </Stack>
               {!container || deployment !== "container" ? (
                 <FormField label="MCP permissions" htmlFor="deploy-token-mcp-access">
-                  <select
+                  <FormSelect
                     id="deploy-token-mcp-access"
                     name="mcpAccess"
-                    className="form-select"
-                    value={
-                      container && deployment === "none" && mcpAccess === "none"
-                        ? "read"
-                        : mcpAccess
-                    }
-                    onChange={(event) => setMcpAccess(event.target.value)}
-                  >
-                    {!(container && deployment === "none") ? (
-                      <option value="none">No MCP access</option>
-                    ) : null}
-                    <option value="read">Read only</option>
-                    <option value="write">Read and change settings</option>
-                  </select>
+                    options={mcpOnly ? mcpPermissions : optionalMcpPermissions}
+                    value={mcpOnly && mcpAccess === "none" ? "read" : mcpAccess}
+                    onChange={setMcpAccess}
+                  />
                 </FormField>
               ) : null}
               {state.error ? (

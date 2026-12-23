@@ -23,11 +23,14 @@ import {
   revokeMcpAccessAction,
   type McpConsentState,
 } from "@/app/mcp/authorize/actions";
+import { FormSelect } from "@/components/form-select";
 import { FormSubmitButton } from "@/components/form-submit-button";
 import { IssuedToken } from "@/components/issued-token";
 import type { ConsentRequest } from "@/lib/mcp/oauth";
 import type { McpScope } from "@/lib/mcp/oauth-urls";
 import styles from "./mcp-consent.module.css";
+
+const expiryOptions = ["7", "30", "90"].map((value) => ({ value, label: `${value} days` }));
 
 const permissions = [
   {
@@ -100,6 +103,7 @@ export function McpConsent({
   const [selectedSites, setSelectedSites] = useState<string[]>([]);
   const [selectedScopes, setSelectedScopes] = useState<string[]>(["mcp:read"]);
   const [name, setName] = useState("");
+  const [days, setDays] = useState("30");
   const [search, setSearch] = useState("");
   const [dismissedToken, setDismissedToken] = useState<string>();
   const allSites = siteMode === "all";
@@ -229,6 +233,7 @@ export function McpConsent({
                 onClick={() => {
                   setDismissedToken(state.token);
                   setName("");
+                  setDays("30");
                   setSelectedSites([]);
                   setSelectedScopes(["mcp:read"]);
                   setSiteMode("selected");
@@ -429,12 +434,17 @@ export function McpConsent({
               </div>
               {!request && (
                 <div className={styles.expiry}>
-                  <label htmlFor="mcp-expiry">Access expires after</label>
-                  <select id="mcp-expiry" name="days" defaultValue="30">
-                    <option value="7">7 days</option>
-                    <option value="30">30 days</option>
-                    <option value="90">90 days</option>
-                  </select>
+                  <label htmlFor="mcp-expiry" id="mcp-expiry-label">
+                    Access expires after
+                  </label>
+                  <FormSelect
+                    id="mcp-expiry"
+                    name="days"
+                    options={expiryOptions}
+                    value={days}
+                    onChange={setDays}
+                    size="sm"
+                  />
                 </div>
               )}
               {request && (

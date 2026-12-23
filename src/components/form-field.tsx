@@ -10,7 +10,7 @@ type FormFieldProps = StackProps & {
 export function FormField({ label, htmlFor, hint, children, ...props }: FormFieldProps) {
   return (
     <Stack gap="2" {...props}>
-      <label htmlFor={htmlFor}>
+      <label htmlFor={htmlFor} id={htmlFor ? `${htmlFor}-label` : undefined}>
         <Text fontSize="sm" fontWeight="700" color="whiteAlpha.900">
           {label}
         </Text>

@@ -126,7 +126,11 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
     .locator("#deploy-token-expiry")
     .fill(new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10));
   await page.getByLabel("Allow preview deployments", { exact: true }).uncheck();
-  await page.getByLabel("MCP permissions", { exact: true }).selectOption("read");
+  const mcpPermissions = page.getByRole("combobox", { name: "MCP permissions" });
+  await expect(mcpPermissions).toHaveText("No MCP access");
+  await mcpPermissions.click();
+  await page.getByRole("option", { name: "Read only" }).click();
+  await expect(mcpPermissions).toHaveText("Read only");
   await page.getByRole("button", { name: "Create token", exact: true }).click();
   await expect(newToken).toBeVisible();
   const mcpToken = await newToken.inputValue();
@@ -205,6 +209,11 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   const previewMode = page.getByRole("radio", { name: "Preview deployments", exact: true });
   const containerMode = page.getByRole("radio", { name: "Container deployments", exact: true });
   await expect(previewMode).toBeChecked();
+  await page.getByRole("radio", { name: "MCP access only" }).check();
+  await expect(mcpPermissions).toHaveText("Read only");
+  await mcpPermissions.click();
+  await expect(page.getByRole("option", { name: "No MCP access" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await containerMode.check();
   await expect(previewMode).not.toBeChecked();
   await expectCompactForm();
@@ -212,7 +221,7 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
     .getByRole("heading", { name: "Deploy tokens", exact: true })
     .locator("..")
     .screenshot({ path: "output/playwright/deploy-token-form-desktop.png" });
-  await expect(page.getByLabel("MCP permissions", { exact: true })).toHaveCount(0);
+  await expect(mcpPermissions).toHaveCount(0);
   await page.locator("#deploy-token-name").fill("Container CI");
   await page
     .locator("#deploy-token-expiry")
@@ -266,6 +275,14 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   await page.getByRole("checkbox", { name: "Access Docs", exact: true }).check();
   await page.getByRole("checkbox", { name: "Deploy previews", exact: false }).check();
   await page.getByRole("checkbox", { name: "Manage settings", exact: false }).check();
+  const expiry = page.getByRole("combobox", { name: "Access expires after" });
+  await expect(expiry).toHaveText("30 days");
+  await expiry.press("Enter");
+  await expect(page.getByRole("option", { name: "7 days" })).toBeVisible();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(expiry).toHaveText("7 days");
+  await expect(page.locator('input[name="days"]')).toHaveValue("7");
   await expect(
     page.getByRole("checkbox", { name: "Publish to production", exact: false }),
   ).not.toBeChecked();
@@ -309,6 +326,7 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   });
   expect((await updatedDocs.json()).result.structuredContent.status).toBe("success");
   await page.getByRole("button", { name: "Create another connection", exact: true }).click();
+  await expect(expiry).toHaveText("30 days");
   await expect(page.getByRole("heading", { name: "Choose its access" })).toBeVisible();
   await expect(page.getByLabel("Access token", { exact: true })).not.toBeVisible();
   await expect(

@@ -590,13 +590,15 @@
   font-size: 10px;
   color: #a79cad;
 }
-.expiry select {
+.expiry [data-part="root"] {
+  width: 7.5rem;
+}
+.expiry [data-part="trigger"] {
   border: 1px solid var(--mcp-line);
   border-radius: 5px;
-  padding: 5px 8px;
   color: #d3c5d6;
   background: #101117;
-  font-size: 10px;
+  font-size: 12px;
 }
 .formFooter {
   display: flex;
@@ -635,7 +637,7 @@
 }
 .primaryButton:focus-visible,
 .page a:focus-visible,
-.expiry select:focus-visible {
+.expiry [data-part="trigger"]:focus-visible {
   outline: 2px solid var(--mcp-accent);
   outline-offset: 4px;
 }
