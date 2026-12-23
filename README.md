@@ -110,6 +110,14 @@ In local development, the recommended behavior is:
 - `/sites/[site]`: update the site, inspect deploys, remove preview deploys or delete the site
 - `/settings`: domain, Caddy, Cloudflare and credentials settings
 
+## Site response headers
+
+Open a site's **Configuration → Response headers** and choose **Add header**. **Set** adds a header or replaces its value, including values from a container. **Omit** removes a header from the response. Delete a rule and save to restore the original behavior.
+
+Choose **Stable** for the main hostname and its alias, **Previews** for preview deploys, or **All deploys** for both. For example, to keep the default indexing restriction only on previews, choose **Omit** for `X-Robots-Tag` on **Stable**. Click **Save headers** to apply changes without redeploying.
+
+Each site supports up to 32 rules. Use one rule per header per scope, with a single line of printable ASCII for each value. Backticks, braces and transport headers such as `Content-Length` are reserved. Rules leave the admin panel and static `/__preview_commit__/` checks unchanged.
+
 ## Deploy static builds
 
 Create a deploy token in the site Configuration screen and upload your build with the Selflify CLI. See [HTTPS deployments](docs/https-deploy.md) for CI setup, Docker isolation, storage and limits.

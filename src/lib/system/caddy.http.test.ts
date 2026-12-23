@@ -9,6 +9,8 @@ import { hashSync } from "bcryptjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createDefaultConfig } from "@/lib/config/service";
+import { containerHostname } from "@/lib/containers/schema";
+import { commonResponseHeaders } from "@/lib/sites/headers";
 import { generateCaddyfile } from "@/lib/system/caddy";
 
 const exec = promisify(execFile);
@@ -67,6 +69,7 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         const root = path.join(tempDir, "sites", directory);
         await fs.mkdir(path.join(root, "__preview_commit__"), { recursive: true });
         await fs.writeFile(path.join(root, "index.html"), `old build: ${directory}`);
+        await fs.writeFile(path.join(root, "app.js"), "void 0");
       }
       const config = createDefaultConfig();
       config.server.domain = "example.test";
@@ -87,19 +90,60 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         createdAt: "2026-10-13T00:00:00.000Z",
         updatedAt: "2026-10-13T00:00:00.000Z",
       }));
-      // Only disable the admin listener. Host blocks and routing are generated unchanged;
-      // HTTP dev mode prevents certificate issuance, and fixtures have no DNS token.
+      config.sites[0].responseHeaders = [
+        { name: "Cache-Control", value: "private, max-age=60", scope: "all" },
+        {
+          name: "Permissions-Policy",
+          value: 'geolocation=(self "https://maps.test")',
+          scope: "all",
+        },
+        { name: "X-Robots-Tag", value: null, scope: "stable" },
+        { name: "Referrer-Policy", value: "no-referrer", scope: "preview" },
+      ];
+      const releaseId = "cccccccc-cccc-4ccc-accc-cccccccccccc";
+      config.sites.push({
+        ...config.sites[0],
+        slug: "proxy",
+        stableAlias: "proxy-alias.example.test",
+        stableAliasAutoTls: false,
+        responseHeaders: [
+          { name: "X-Upstream", value: null, scope: "stable" },
+          { name: "Cache-Control", value: "private", scope: "stable" },
+        ],
+        container: {
+          repository: "registry.example.test/app",
+          port: 8080,
+          healthPath: "/",
+          active: {
+            id: releaseId,
+            image: `registry.example.test/app@sha256:${"a".repeat(64)}`,
+            port: 8080,
+            healthPath: "/",
+            publishedAt: "2026-10-13T00:00:00.000Z",
+          },
+        },
+      });
+      // Disable the admin listener and serve a local upstream for the generated reverse proxy.
       const rendered = generateCaddyfile(config).replace(
         /    admin [^\n]+ \{\n[^}]+\}/,
         "    admin off",
       );
-      await fs.writeFile(path.join(tempDir, "Caddyfile"), rendered);
+      const upstream = `
+:8080 {
+    header X-Upstream original
+    header Cache-Control public
+    respond "container"
+}
+`;
+      await fs.writeFile(path.join(tempDir, "Caddyfile"), rendered + upstream);
       const started = await exec("docker", [
         "run",
         "--rm",
         "-d",
         "-p",
         "127.0.0.1::80",
+        "--add-host",
+        `${containerHostname(releaseId)}:127.0.0.1`,
         "-v",
         `${tempDir}:/fixtures`,
         "caddy:2.10.2-alpine",
@@ -132,6 +176,42 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
       if (tempDir) await fs.rm(tempDir, { recursive: true, force: true });
       vi.unstubAllEnvs();
     });
+
+    it.each([
+      { host: "app.example.test", preview: false },
+      { host: "alias.example.test", preview: false },
+      { host: "branch.app.example.test", preview: true },
+    ])("applies response headers on $host", async ({ host, preview }) => {
+      for (const url of ["/", "/app.js", "/spa/deep/link"]) {
+        const { status, headers } = await request(host, url);
+        expect(status).toBe(200);
+        expect(headers.get("cache-control")).toBe("private, max-age=60");
+        expect(headers.get("permissions-policy")).toBe('geolocation=(self "https://maps.test")');
+        expect(headers.get("x-robots-tag")).toBe(
+          preview ? commonResponseHeaders["X-Robots-Tag"] : null,
+        );
+        expect(headers.get("referrer-policy")).toBe(
+          preview ? "no-referrer" : "strict-origin-when-cross-origin",
+        );
+      }
+    });
+
+    it("keeps other sites on the original defaults", async () => {
+      const { headers } = await request("branch.private.example.test", "/", true);
+      expect(headers.get("x-robots-tag")).toContain("noindex");
+      expect(headers.get("cache-control")).toContain("no-store");
+      expect(headers.has("permissions-policy")).toBe(false);
+    });
+
+    it.each(["proxy.example.test", "proxy-alias.example.test"])(
+      "overrides and removes headers returned by the container on %s",
+      async (host) => {
+        const response = await request(host, "/");
+        expect(await response.text()).toBe("container");
+        expect(response.headers.has("x-upstream")).toBe(false);
+        expect(response.headers.get("cache-control")).toBe("private");
+      },
+    );
 
     it.each(hosts)(
       "waits for the exact SHA on $host",

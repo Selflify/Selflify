@@ -18,6 +18,7 @@ import { FormField } from "@/components/form-field";
 import { FormSubmitButton } from "@/components/form-submit-button";
 import { SiteDeployCard } from "@/components/site-deploy-card";
 import { SiteDeployInventory } from "@/components/site-deploy-inventory";
+import { SiteResponseHeaders } from "@/components/site-response-headers";
 import { requireAdminSession } from "@/lib/auth/guards";
 import { getDeploySummary, getStableUrl, listPreviewDeployPage } from "@/lib/sites/service";
 import { readContainerSecrets } from "@/lib/containers/secrets";
@@ -260,6 +261,13 @@ export default async function SiteDetailsPage({ params, searchParams }: SiteDeta
               </Stack>
             </form>
           </Box>
+
+          <SiteResponseHeaders
+            key={`${site.slug}:${config.configRevision}`}
+            siteSlug={site.slug}
+            revision={config.configRevision}
+            headers={site.responseHeaders ?? []}
+          />
 
           <Box
             rounded="2xl"

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { responseHeadersSchema } from "@/lib/config/response-headers";
 import type { SelflifyConfig, SiteConfig } from "@/lib/config/schema";
 import {
   getEffectiveCaddyAdminAddress,
@@ -12,6 +13,7 @@ import {
 } from "@/lib/config/paths";
 import { containerHostname } from "@/lib/containers/schema";
 import { isAdminConfigured } from "@/lib/config/service";
+import { commonResponseHeaders, staticCacheControl } from "@/lib/sites/headers";
 import { runCommand } from "@/lib/system/commands";
 import type { CaddyGateway, CommandRunner } from "@/lib/system/ports";
 import {
@@ -207,11 +209,30 @@ async function runCaddyCommand(
 }
 
 function withDevScheme(host: string): string {
-  return isDevelopmentRuntime() ? `http://${host}` : host;
+  return isDevelopmentRuntime() && !host.startsWith("http://") ? `http://${host}` : host;
 }
 
 function getSitePreviewWildcardHost(config: SelflifyConfig, site: SiteConfig): string {
   return `*.${site.slug}.${config.server.domain}`;
+}
+
+function renderResponseHeaders(site: SiteConfig, scope: "stable" | "preview"): string {
+  if (!site.responseHeaders?.length) return "";
+
+  const rules = responseHeadersSchema
+    .parse(site.responseHeaders)
+    .filter((rule) => rule.scope === "all" || rule.scope === scope);
+  if (!rules.length) return "";
+
+  // Defer changes until after the static cache rules or upstream response headers.
+  const lines = rules.map(({ name, value }) =>
+    value === null ? `        -${name}` : `        >${name} \`${value}\``,
+  );
+  const proxy = scope === "stable" && site.container?.active;
+  const directive = proxy
+    ? "    header"
+    : "    @siteResponses not path /__preview_commit__/*\n    header @siteResponses";
+  return `\n${directive} {\n${lines.join("\n")}\n    }`;
 }
 
 function renderStableHostBlock(
@@ -222,19 +243,20 @@ function renderStableHostBlock(
 ): string {
   const previewRoot = path.join(getEffectivePreviewRoot(config), site.slug).replace(/\\/g, "/");
   const stableHosts = hosts.map(withDevScheme).join(", ");
+  const headers = renderResponseHeaders(site, "stable");
 
   const release = site.container?.active;
   if (release) {
     const tls = useManagedTls ? "    import tls_cf\n" : "";
     return `${stableHosts} {
-${tls}    import common_headers
+${tls}    import common_headers${headers}
     reverse_proxy ${containerHostname(release.id)}:${release.port}
 }
 `;
   }
 
   return `${stableHosts} {
-${renderCommonSiteImports(useManagedTls)}
+${renderCommonSiteImports(useManagedTls)}${headers}
 
     root * ${previewRoot}/${site.mainBranch}
     import spa_files
@@ -281,7 +303,7 @@ function renderPreviewBlock(config: SelflifyConfig, site: SiteConfig): string {
   const previewHost = getSitePreviewWildcardHost(config, site);
 
   return `${withDevScheme(previewHost)} {
-    import common_site
+    import common_site${renderResponseHeaders(site, "preview")}
 
 ${authBlock}    root * ${previewRoot}/{labels.3}
     import spa_files
@@ -381,9 +403,9 @@ ${autoHttps}}
 ${renderTlsBlock(usesManagedTls ? config.server.cloudflareApiToken : "")}
 (common_headers) {
     header {
-        X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        X-Content-Type-Options "nosniff"
+${Object.entries(commonResponseHeaders)
+  .map(([name, value]) => `        ${name} "${value}"`)
+  .join("\n")}
     }
 }
 
@@ -398,12 +420,12 @@ ${renderTlsBlock(usesManagedTls ? config.server.cloudflareApiToken : "")}
     @static {
         path *.js *.mjs *.css *.map *.png *.jpg *.jpeg *.gif *.svg *.webp *.ico *.woff *.woff2 *.ttf *.eot
     }
-    header @static Cache-Control "public, max-age=31536000, immutable"
+    header @static Cache-Control "${staticCacheControl.assets}"
 
     @html {
         path *.html /
     }
-    header @html Cache-Control "no-store, no-cache, must-revalidate"
+    header @html Cache-Control "${staticCacheControl.html}"
 }
 
 (common_site) {

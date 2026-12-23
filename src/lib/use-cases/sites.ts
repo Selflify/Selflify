@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { responseHeadersSchema, type ResponseHeader } from "@/lib/config/response-headers";
 import { getDeploymentSiteId } from "@/lib/deploy/permissions";
 import { type SiteConfig } from "@/lib/config/schema";
 import {
@@ -264,6 +265,27 @@ export async function updateSite(
     afterApply: async (config) => {
       if (!updatedSite) return;
       await dnsGateway.syncSiteRecords(config, updatedSite);
+    },
+  });
+}
+
+export async function updateSiteResponseHeaders(
+  siteSlug: string,
+  rules: ResponseHeader[],
+  expectedRevision: number,
+): Promise<void> {
+  const headers = responseHeadersSchema.parse(rules);
+  await runConfigOperation({
+    label: `update-site-response-headers:${siteSlug}`,
+    expectedRevision,
+    mutate: async (draft) => {
+      const site = draft.sites.find((entry) => entry.slug === siteSlug);
+      if (!site) throw new Error("Site not found.");
+
+      if (headers.length) site.responseHeaders = headers;
+      else delete site.responseHeaders;
+      site.updatedAt = new Date().toISOString();
+      return { config: draft, result: undefined };
     },
   });
 }

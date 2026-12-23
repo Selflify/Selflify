@@ -10,6 +10,7 @@ import {
   clearSetupAccess,
   grantSetupAccess,
 } from "@/lib/auth/setup-access";
+import type { ResponseHeader } from "@/lib/config/response-headers";
 import { deployNamePattern, siteSlugPattern } from "@/lib/config/schema";
 import {
   CLOUDFLARE_API_TOKEN_MESSAGE,
@@ -24,6 +25,7 @@ import {
   deleteSiteDeploy,
   resetSitePreviewAccess,
   updateSite,
+  updateSiteResponseHeaders,
   updateSiteStableAlias,
   updateSitePreviewAccess,
 } from "@/lib/use-cases/sites";
@@ -296,6 +298,28 @@ export async function updateSiteStableAliasAction(siteSlug: string, formData: Fo
 
     redirectWith(`/sites/${siteSlug}?view=configuration`, "error", message);
   }
+}
+
+export async function updateSiteResponseHeadersAction(
+  siteSlug: string,
+  revision: number,
+  rules: ResponseHeader[],
+): Promise<string> {
+  await requireAdminSession();
+  if (!Number.isSafeInteger(revision) || revision < 0) return new ConfigConflictError().message;
+
+  try {
+    await updateSiteResponseHeaders(siteSlug, rules, revision);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const { path, message } = error.issues[0];
+      return typeof path[0] === "number" ? `Rule ${path[0] + 1}. ${message}` : message;
+    }
+    if (error instanceof ConfigConflictError) return error.message;
+    return "Could not save response headers. Check the operation status.";
+  }
+
+  redirectWith(`/sites/${siteSlug}?view=configuration`, "notice", "Response headers saved.");
 }
 
 export async function updateSitePreviewAccessAction(siteSlug: string, formData: FormData) {

@@ -4,9 +4,11 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { siteConfigSchema } from "@/lib/config/schema";
 import { createDefaultConfig, readSelflifyConfig, writeSelflifyConfig } from "@/lib/config/service";
 import { ConfigConflictError, runConfigOperation } from "@/lib/operations";
 import { ensureSiteDirectories, removeSiteDirectory } from "@/lib/sites/service";
+import { updateSiteResponseHeaders } from "@/lib/use-cases/sites";
 
 const tempDirs: string[] = [];
 const originalEnv = { ...process.env };
@@ -150,6 +152,49 @@ describe.sequential("runConfigOperation", () => {
     expect(persisted.operations.lastStatus).toBe("success");
     expect(caddyLog).toContain("validate");
     expect(caddyLog).not.toContain("reload");
+  });
+
+  it("applies response headers only to the selected site and rolls back a failed reset", async () => {
+    const root = await makeTempDir();
+    const fakeCaddy = await writeFakeCaddyBinary(root);
+    const paths = createSiteConfigPaths(root);
+    applyTestEnv({ ...paths, ...fakeCaddy, caddyBinaryPath: fakeCaddy.binaryPath });
+    const config = createDefaultConfig();
+    config.sites = ["app", "other"].map((slug) =>
+      siteConfigSchema.parse({
+        slug,
+        name: slug,
+        mainBranch: "stable",
+        stableAlias: slug === "app" ? "example.org" : null,
+        createdAt: config.updatedAt,
+        updatedAt: config.updatedAt,
+      }),
+    );
+    await writeSelflifyConfig(config);
+    const reload = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal("fetch", reload);
+
+    const rules = [{ name: "X-Site", value: "site value", scope: "stable" as const }];
+    await updateSiteResponseHeaders("app", rules, 0);
+    const saved = await readSelflifyConfig();
+    expect(saved.configRevision).toBe(1);
+    expect(saved.sites[0].responseHeaders).toEqual(rules);
+    expect(saved.sites[1]).toEqual(config.sites[1]);
+    const rendered = await fs.readFile(paths.caddyConfigPath, "utf8");
+    expect(rendered.match(/>X-Site `site value`/g)).toHaveLength(2);
+    expect(reload).toHaveBeenCalledOnce();
+
+    await expect(updateSiteResponseHeaders("app", [], 0)).rejects.toBeInstanceOf(
+      ConfigConflictError,
+    );
+    reload.mockResolvedValueOnce(new Response("reload failed", { status: 500 }));
+    await expect(updateSiteResponseHeaders("app", [], 1)).rejects.toThrow("reload failed");
+    expect((await readSelflifyConfig()).sites[0].responseHeaders).toEqual(rules);
+    expect(await fs.readFile(paths.caddyConfigPath, "utf8")).toBe(rendered);
+
+    await updateSiteResponseHeaders("app", [], 1);
+    expect((await readSelflifyConfig()).sites[0].responseHeaders).toBeUndefined();
+    expect(await fs.readFile(paths.caddyConfigPath, "utf8")).not.toContain("X-Site");
   });
 
   it("rejects stale revisions with a conflict error", async () => {

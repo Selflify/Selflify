@@ -193,6 +193,91 @@ test("setup, login and key admin pages render without runtime errors", async ({ 
   await expect(page.locator("#site-settings-stable-alias")).toHaveValue("www.example.com");
   await runtimeErrors.assertClean();
 
+  const headers = page.getByRole("heading", { name: "Response headers" }).locator("..");
+  const addHeader = headers.getByRole("button", { name: "Add header" });
+  const saveHeaders = headers.getByRole("button", { name: "Save headers" });
+  await headers.getByText("Selflify defaults").click();
+  await expect(headers.getByText("X-Robots-Tag", { exact: true })).toBeVisible();
+  await headers.getByText("Selflify defaults").click();
+  await addHeader.click();
+  const headerName = headers.getByRole("combobox", { name: "Header name" });
+  const headerAction = headers.getByRole("combobox", { name: "Action", exact: true });
+  const headerScope = headers.getByRole("combobox", { name: "Applies to" });
+  await headers.getByRole("button", { name: "Show suggestions" }).click();
+  await page.getByRole("option", { name: "Referrer-Policy" }).click();
+  await expect(headerName).toHaveValue("Referrer-Policy");
+  await headers.getByLabel("Value").fill("no-referrer");
+  await addHeader.click();
+  await headerName.last().fill("referrer-policy");
+  await headerName.last().press("Escape");
+  await headerAction.last().click();
+  await page.getByRole("option", { name: "Omit" }).click();
+  await headerScope.last().click();
+  await page.getByRole("option", { name: "Stable" }).click();
+  await saveHeaders.click();
+  await expect(headers.getByRole("alert")).toContainText("Rule 2");
+  await expect(headers.getByLabel("Value").first()).toHaveValue("no-referrer");
+  await headerName.last().fill("X-Robots-Tag");
+  await headerName.last().press("Escape");
+  await addHeader.click();
+  await headerName.last().fill("X-Custom-Header");
+  await headerName.last().press("Tab");
+  await expect(headerName.last()).toHaveValue("X-Custom-Header");
+  await headers.getByRole("button", { name: "Remove header rule 3" }).click();
+  await expectCompactForm();
+  await saveHeaders.click();
+  await expect(saveHeaders).toBeDisabled();
+  await page.reload();
+  await expect(headers.getByLabel("Value").first()).toHaveValue("no-referrer");
+  await expect(headerAction.last()).toHaveText("Omit");
+  await expect(headerScope.last()).toHaveText("Stable");
+  const arrowInsets = await headers.locator('[data-part="control"]').evaluateAll((controls) =>
+    controls.map((control) => {
+      const arrow = control.querySelector("svg")!.getBoundingClientRect();
+      return Math.round(control.getBoundingClientRect().right - arrow.right);
+    }),
+  );
+  expect(arrowInsets).toEqual([12, 12, 12, 12, 12, 12]);
+  await headers.screenshot({
+    path: "output/playwright/response-headers-desktop.png",
+    caret: "initial",
+  });
+  await headerScope.first().click();
+  await expect(page.getByRole("option", { name: "Previews" })).toBeVisible();
+  await headers.screenshot({
+    path: "output/playwright/response-headers-options.png",
+    caret: "initial",
+    animations: "disabled",
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await headers.screenshot({
+    path: "output/playwright/response-headers-mobile.png",
+    caret: "initial",
+  });
+  await expect(headers.getByRole("button", { name: "Remove header rule 2" })).toBeInViewport();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const clipped = await headers
+      .locator('[data-part="value-text"]')
+      .evaluateAll((fields) =>
+        fields
+          .filter((field) => field.scrollWidth > field.clientWidth)
+          .map((field) => field.textContent),
+      );
+    expect(clipped).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await headers.getByRole("button", { name: "Remove header rule 1" }).click();
+  await expect(headerName).toHaveValue("X-Robots-Tag");
+  await headers.getByRole("button", { name: "Remove header rule 1" }).click();
+  await saveHeaders.click();
+  await expect(saveHeaders).toBeDisabled();
+  await page.reload();
+  await expect(saveHeaders).toBeDisabled();
+  await runtimeErrors.assertClean();
+
   // Saving container settings does not require a running container.
   await page.getByLabel("Image repository").fill("registry.example.com/account/storybook");
   await page.getByRole("button", { name: "Add volume" }).click();

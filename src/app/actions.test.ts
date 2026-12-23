@@ -11,6 +11,7 @@ import {
   setupAction,
   unlockSetupAccessAction,
   updateSiteAction,
+  updateSiteResponseHeadersAction,
   updateSiteStableAliasAction,
   updateSitePreviewAccessAction,
 } from "@/app/actions";
@@ -613,6 +614,17 @@ describe("server actions", () => {
     expect(redirectMock).toHaveBeenCalledWith(
       "/sites/app?view=configuration&notice=Stable+alias+removed+for+app.",
     );
+  });
+
+  it("rejects unsafe response headers before applying a config change", async () => {
+    const message = await updateSiteResponseHeadersAction("app", 2, [
+      { name: "X-Example", value: "{env.SELFLIFY_EXAMPLE}", scope: "all" },
+    ]);
+
+    expect(requireAdminSession).toHaveBeenCalledOnce();
+    expect(message).toContain("Rule 1");
+    expect(message).not.toContain("SELFLIFY_EXAMPLE");
+    expect(runConfigOperation).not.toHaveBeenCalled();
   });
 
   it("rejects mismatched preview password confirmation", async () => {

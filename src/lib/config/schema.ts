@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { responseHeadersSchema } from "@/lib/config/response-headers";
 import { containerConfigSchema } from "@/lib/containers/schema";
 import { isValidHostname, normalizeHostname } from "@/lib/utils/hostname";
 
@@ -49,6 +50,7 @@ export const siteConfigSchema = z.object({
     }),
   stableAliasAutoTls: z.boolean().default(false),
   stableAliasUseCloudflare: z.boolean().default(true),
+  responseHeaders: responseHeadersSchema.optional(),
   previewAuth: previewAuthSchema.default({
     enabled: false,
     login: null,

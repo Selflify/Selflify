@@ -11,6 +11,7 @@ vi.mock("@/app/actions", () => ({
   deleteSiteAction: vi.fn(),
   resetSitePreviewAccessAction: vi.fn(),
   updateSiteAction: vi.fn(),
+  updateSiteResponseHeadersAction: vi.fn(),
   updateSiteStableAliasAction: vi.fn(),
   updateSitePreviewAccessAction: vi.fn(),
 }));
@@ -113,6 +114,7 @@ describe("site details page", () => {
     expect(html).toContain("/var/www/app/stable");
     expect(html).toContain("/var/www/app/pr-42");
     expect(html).not.toContain("Danger zone");
+    expect(html).not.toContain("Response headers");
   });
 
   it("renders site configuration when requested explicitly", async () => {
@@ -125,6 +127,7 @@ describe("site details page", () => {
         stableAlias: "www.example.com",
         stableAliasAutoTls: true,
         stableAliasUseCloudflare: false,
+        responseHeaders: [{ name: "X-Example", value: "from-config", scope: "stable" }],
         previewAuth: {
           enabled: true,
           login: "preview-user",
@@ -162,6 +165,9 @@ describe("site details page", () => {
     expect(html).toContain('value="www.example.com"');
     expect(html).toContain("Issue SSL certificate for this hostname");
     expect(html).toContain("Use Cloudflare for certificate issuance");
+    expect(html).toContain("Response headers");
+    expect(html).toContain('value="X-Example"');
+    expect(html).toContain('value="from-config"');
     expect(html).toContain("Preview access");
     expect(html).toContain("Login");
     expect(html).toContain("Confirm password");

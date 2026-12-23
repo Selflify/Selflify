@@ -113,6 +113,32 @@ describe("generateCaddyfile", () => {
     expect(rendered).toContain("*.app.example.dev {");
   });
 
+  it("scopes response headers to site hosts and preserves static roots and preview auth", () => {
+    const config = createConfig(
+      createSite({
+        stableAlias: "www.example.com",
+        responseHeaders: [
+          { name: "X-Site", value: "site value", scope: "all" },
+          { name: "X-Robots-Tag", value: null, scope: "stable" },
+          { name: "X-Preview", value: "yes", scope: "preview" },
+        ],
+      }),
+    );
+    const rendered = generateCaddyfile(config);
+    const [panel, siteBlocks] = rendered.split("\napp.example.dev {");
+    const [stable, previews] = siteBlocks.split("*.app.example.dev {");
+    expect(panel).not.toContain("X-Site");
+    expect(stable.match(/>X-Site `site value`/g)).toHaveLength(2);
+    expect(stable.match(/-X-Robots-Tag/g)).toHaveLength(2);
+    expect(stable).not.toContain("X-Preview");
+    expect(stable).toContain("root * /var/www/app/stable");
+    expect(previews).toContain(">X-Site `site value`");
+    expect(previews).toContain(">X-Preview `yes`");
+    expect(previews).not.toContain("-X-Robots-Tag");
+    expect(previews).toContain("basic_auth {");
+    expect(previews).toContain("root * /var/www/app/{labels.3}");
+  });
+
   it("keeps the panel reachable over the configured server ip", () => {
     const config = createConfig(createSite(), {
       server: {
