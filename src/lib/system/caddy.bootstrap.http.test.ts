@@ -40,7 +40,7 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         "127.0.0.1::80",
         "-v",
         `${tempDir}:/fixtures`,
-        "caddy:2.10.2-alpine",
+        process.env.SELFLIFY_TEST_CADDY_IMAGE || "caddy:2.10.2-alpine",
         "caddy",
         "run",
         "--config",

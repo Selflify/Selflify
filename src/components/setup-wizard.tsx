@@ -5,10 +5,7 @@ import { Button, Flex, Input, Stack, Text } from "@chakra-ui/react";
 
 import { setupAction } from "@/app/actions";
 import { FormField } from "@/components/form-field";
-import {
-  CLOUDFLARE_API_TOKEN_HTML_PATTERN,
-  CLOUDFLARE_API_TOKEN_MESSAGE,
-} from "@/lib/system/cloudflare-token";
+import { DnsSettings } from "@/components/dns-settings";
 
 type SetupWizardProps = {
   defaultDomain: string;
@@ -30,7 +27,6 @@ export function SetupWizard({
   const [domain, setDomain] = useState(defaultDomain);
   const [serverIp, setServerIp] = useState(defaultServerIp);
   const [caddyContactEmail, setCaddyContactEmail] = useState(defaultCaddyContactEmail);
-  const [cloudflareApiToken, setCloudflareApiToken] = useState("");
   const loginRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const passwordConfirmRef = useRef<HTMLInputElement>(null);
@@ -74,7 +70,7 @@ export function SetupWizard({
         <Text color="muted">
           {step === 1
             ? "Set the login and password for entering the panel."
-            : "Finish the required infrastructure settings: main domain, public server IP, Cloudflare API token and the email used by Caddy certificates."}
+            : "Configure the main domain, public server IP, DNS and HTTPS certificates."}
         </Text>
       </Stack>
       <form className="form-layout" action={setupAction}>
@@ -181,31 +177,7 @@ export function SetupWizard({
                   borderColor="rgba(255,255,255,0.08)"
                 />
               </FormField>
-              <FormField
-                label="Cloudflare API token"
-                htmlFor="setup-cloudflare-api-token"
-                hint="Required for automatic DNS updates."
-              >
-                <Input
-                  id="setup-cloudflare-api-token"
-                  name="cloudflareApiToken"
-                  type="password"
-                  value={cloudflareApiToken}
-                  onChange={(event) => setCloudflareApiToken(event.target.value)}
-                  onInput={(event) => event.currentTarget.setCustomValidity("")}
-                  onInvalid={(event) =>
-                    event.currentTarget.setCustomValidity(CLOUDFLARE_API_TOKEN_MESSAGE)
-                  }
-                  placeholder="Paste a Cloudflare API token"
-                  autoComplete="off"
-                  required
-                  minLength={20}
-                  pattern={CLOUDFLARE_API_TOKEN_HTML_PATTERN}
-                  title={CLOUDFLARE_API_TOKEN_MESSAGE}
-                  bg="rgba(255,255,255,0.04)"
-                  borderColor="rgba(255,255,255,0.08)"
-                />
-              </FormField>
+              <DnsSettings domain={domain} />
             </>
           )}
 

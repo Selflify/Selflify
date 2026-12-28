@@ -1,3 +1,4 @@
+import { managesDns } from "@/lib/config/routing";
 import type { SelflifyConfig, SiteConfig } from "@/lib/config/schema";
 import type { DnsGateway, ManagedDnsRecord } from "@/lib/system/ports";
 import { shouldMockCloudflare } from "@/lib/system/runtime";
@@ -133,7 +134,7 @@ export function createDnsGateway(fetchImpl: typeof fetch = fetch): DnsGateway {
 
   return {
     async syncSiteRecords(config, site) {
-      if (shouldMockCloudflare()) {
+      if (!managesDns(config) || shouldMockCloudflare()) {
         return;
       }
 
@@ -143,13 +144,16 @@ export function createDnsGateway(fetchImpl: typeof fetch = fetch): DnsGateway {
 
       const zoneId = await resolveZoneId(config);
       const stableHost = `${site.slug}.${config.server.domain}`;
-      const wildcardHost = `*.${site.slug}.${config.server.domain}`;
+      const wildcardHost =
+        site.previewUrlFormat === "flat"
+          ? `*.${config.server.domain}`
+          : `*.${site.slug}.${config.server.domain}`;
 
       await upsertARecord(config, zoneId, stableHost, config.server.serverIp);
       await upsertARecord(config, zoneId, wildcardHost, config.server.serverIp);
     },
     async deleteSiteRecords(config, site) {
-      if (shouldMockCloudflare()) {
+      if (!managesDns(config) || shouldMockCloudflare()) {
         return;
       }
 
@@ -162,10 +166,10 @@ export function createDnsGateway(fetchImpl: typeof fetch = fetch): DnsGateway {
       const wildcardHost = `*.${site.slug}.${config.server.domain}`;
 
       await deleteARecord(config, zoneId, stableHost);
-      await deleteARecord(config, zoneId, wildcardHost);
+      if (site.previewUrlFormat !== "flat") await deleteARecord(config, zoneId, wildcardHost);
     },
     async syncAllSiteRecords(config) {
-      if (shouldMockCloudflare()) {
+      if (!managesDns(config) || shouldMockCloudflare()) {
         return;
       }
 
@@ -174,7 +178,7 @@ export function createDnsGateway(fetchImpl: typeof fetch = fetch): DnsGateway {
       }
     },
     async listManagedRecords(config) {
-      if (shouldMockCloudflare()) {
+      if (!managesDns(config) || shouldMockCloudflare()) {
         return [];
       }
 
@@ -186,7 +190,9 @@ export function createDnsGateway(fetchImpl: typeof fetch = fetch): DnsGateway {
       const records = await listZoneDnsRecords(config, zoneId);
       const expectedNames = config.sites.flatMap((site) => [
         `${site.slug}.${config.server.domain}`,
-        `*.${site.slug}.${config.server.domain}`,
+        site.previewUrlFormat === "flat"
+          ? `*.${config.server.domain}`
+          : `*.${site.slug}.${config.server.domain}`,
       ]);
       const order = new Map(expectedNames.map((name, index) => [name, index]));
 

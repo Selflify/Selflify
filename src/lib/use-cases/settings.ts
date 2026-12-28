@@ -1,9 +1,11 @@
+import { managesDns, type RoutingSettings } from "@/lib/config/routing";
 import { hashAdminPassword } from "@/lib/auth/passwords";
 import type { SiteConfig } from "@/lib/config/schema";
 import { runConfigOperation } from "@/lib/operations";
 import { dnsGateway } from "@/lib/system/cloudflare";
 
-export type SaveServerSettingsInput = {
+export type SaveServerSettingsInput = RoutingSettings & {
+  cloudflareApiToken?: string;
   domain: string;
   serverIp: string;
   caddyContactEmail: string;
@@ -14,6 +16,7 @@ export async function saveServerSettings(
   expectedRevision?: number,
 ): Promise<void> {
   let previousDomain = "";
+  let wasManaged = false;
   let previousSites: SiteConfig[] = [];
 
   await runConfigOperation({
@@ -21,11 +24,22 @@ export async function saveServerSettings(
     expectedRevision,
     mutate: async (draft) => {
       previousDomain = draft.server.domain;
+      wasManaged = managesDns(draft);
       previousSites = structuredClone(draft.sites);
 
       draft.server.domain = payload.domain;
       draft.server.serverIp = payload.serverIp;
       draft.server.caddyContactEmail = payload.caddyContactEmail;
+      if (payload.dnsProvider) {
+        draft.server.dnsProvider = payload.dnsProvider;
+        draft.server.certificateValidation = payload.certificateValidation;
+        draft.server.defaultPreviewUrlFormat = payload.defaultPreviewUrlFormat;
+        if (managesDns(draft)) {
+          if (payload.cloudflareApiToken)
+            draft.server.cloudflareApiToken = payload.cloudflareApiToken;
+          if (!draft.server.cloudflareApiToken) throw new Error("Paste a Cloudflare API token.");
+        }
+      }
 
       return {
         config: draft,
@@ -33,9 +47,10 @@ export async function saveServerSettings(
       };
     },
     afterApply: async (config) => {
+      if (!managesDns(config)) return;
       await dnsGateway.syncAllSiteRecords(config);
 
-      if (previousDomain && previousDomain !== config.server.domain) {
+      if (wasManaged && previousDomain && previousDomain !== config.server.domain) {
         const previousConfig = {
           ...structuredClone(config),
           server: {

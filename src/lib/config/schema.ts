@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { certificateValidationSchema, dnsProviderSchema, previewFormatSchema } from "@/lib/config/routing";
 
 import { siteCspSchema, validateSiteCspHeaders } from "@/lib/config/csp";
 import { responseHeadersSchema } from "@/lib/config/response-headers";
@@ -24,6 +25,7 @@ const previewAuthSchema = z
   });
 
 export const siteConfigSchema = z.object({
+  previewUrlFormat: previewFormatSchema.optional(),
   deploymentId: z.string().uuid().optional(),
   container: containerConfigSchema.optional(),
   slug: z
@@ -101,6 +103,9 @@ export const selflifyConfigSchema = z.object({
   server: z.object({
     domain: z.string().trim().min(1),
     serverIp: z.string().trim().default(""),
+    dnsProvider: dnsProviderSchema.optional(),
+    certificateValidation: certificateValidationSchema.optional(),
+    defaultPreviewUrlFormat: previewFormatSchema.optional(),
     cloudflareApiToken: z.string().trim().default(""),
     previewRootDir: z.string().trim().min(1),
     orphanedRootDir: z.string().trim().min(1),

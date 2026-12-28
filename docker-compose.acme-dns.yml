@@ -1,0 +1,30 @@
+# Optional standalone DNS authority. Start after the main stack creates the private network.
+name: selflify-acme-dns
+services:
+  acme-dns:
+    image: joohoi/acme-dns:v2.0.2@sha256:8d327df58b1c9f6361c76734f9761a108fa4f12cf7ca94440a0404a28f75de62
+    restart: unless-stopped
+    sysctls:
+      net.mptcp.enabled: "0"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${SELFLIFY_DNS_BIND_IP:?Set the host DNS address}:53:53/udp"
+      - "${SELFLIFY_DNS_BIND_IP:?Set the host DNS address}:53:53/tcp"
+    networks: [acme_dns]
+    volumes:
+      - type: bind
+        source: ./runtime/acme-dns/server
+        target: /etc/acme-dns
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./runtime/acme-dns/db
+        target: /var/lib/acme-dns
+        bind:
+          create_host_path: false
+networks:
+  acme_dns:
+    external: true
+    name: ${SELFLIFY_ACME_NETWORK:-selflify_acme_dns}

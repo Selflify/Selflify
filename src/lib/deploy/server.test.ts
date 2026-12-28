@@ -217,6 +217,17 @@ describe("HTTPS deployment protocol", () => {
     expect((await create("pr-123")).status).toBe(201);
   });
 
+  it("returns flat URLs after publication and rejects overlong DNS labels before upload", async () => {
+    const config = await readSelflifyConfig();
+    config.sites[0].previewUrlFormat = "flat";
+    await writeDeployPermissions(config);
+    expect((await create("a".repeat(59))).status).toBe(400);
+    const { id } = await validated();
+    const publish = await request(`/uploads/${id}/publish`, "POST");
+    expect(publish.status).toBe(200);
+    expect(await publish.json()).toMatchObject({ url: "https://pr-123--app.example.test" });
+  });
+
   it("publishes complete builds atomically, preserves legacy files and supports retries", async () => {
     const legacy = path.join(root, "sites/app/pr-123");
     await fs.mkdir(legacy, { recursive: true });

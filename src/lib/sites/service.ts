@@ -1,3 +1,4 @@
+import { deployHostname } from "@/lib/config/routing";
 import { currentRelease } from "@/lib/deploy/publication";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -108,7 +109,7 @@ export function getDeployUrl(config: SelflifyConfig, site: SiteConfig, deployNam
     return getStableUrl(config, site);
   }
 
-  return `https://${deployName}.${site.slug}.${config.server.domain}`;
+  return `https://${deployHostname(config.server.domain, site, deployName)}`;
 }
 
 function normalizeDeploySearchQuery(query: string): string {

@@ -36,6 +36,31 @@ describe("saveServerSettings", () => {
     vi.clearAllMocks();
   });
 
+  it("does not mutate either DNS zone when switching away from Cloudflare", async () => {
+    vi.mocked(runConfigOperation).mockImplementation(async ({ mutate, afterApply }) => {
+      const current = createDefaultConfig();
+      current.server.cloudflareApiToken = "existing";
+      const outcome = await mutate(current);
+      expect(outcome.config.server).toMatchObject({
+        dnsProvider: "external",
+        certificateValidation: "acme-dns",
+        defaultPreviewUrlFormat: "flat",
+      });
+      await afterApply?.(outcome.config);
+      return undefined as never;
+    });
+    await saveServerSettings({
+      domain: "new.example.dev",
+      serverIp: "203.0.113.1",
+      caddyContactEmail: "ops@example.dev",
+      dnsProvider: "external",
+      certificateValidation: "acme-dns",
+      defaultPreviewUrlFormat: "flat",
+    });
+    expect(dnsGatewayMock.syncAllSiteRecords).not.toHaveBeenCalled();
+    expect(dnsGatewayMock.deleteSiteRecords).not.toHaveBeenCalled();
+  });
+
   it("syncs all current DNS records after infrastructure changes", async () => {
     vi.mocked(runConfigOperation).mockImplementation(async ({ mutate, afterApply }) => {
       const config = createDefaultConfig();

@@ -49,6 +49,7 @@ textarea {
     :is(
       input:not([type="radio"], [type="checkbox"], [type="hidden"]),
       textarea,
+      .dns-select,
       [data-scope="select"][data-part="root"],
       [data-scope="combobox"][data-part="root"]
     ) {

@@ -1,8 +1,9 @@
+import { type RoutingSettings } from "@/lib/config/routing";
 import { hashAdminPassword } from "@/lib/auth/passwords";
 import { ensureConfigOnDisk, isAdminConfigured } from "@/lib/config/service";
 import { runConfigOperation } from "@/lib/operations";
 
-export type SetupInput = {
+export type SetupInput = RoutingSettings & {
   login: string;
   password: string;
   domain: string;
@@ -34,7 +35,11 @@ export async function runInitialSetup(payload: SetupInput): Promise<void> {
       draft.server.domain = payload.domain;
       draft.server.serverIp = payload.serverIp;
       draft.server.caddyContactEmail = payload.caddyContactEmail;
-      draft.server.cloudflareApiToken = payload.cloudflareApiToken;
+      draft.server.dnsProvider = payload.dnsProvider;
+      draft.server.certificateValidation = payload.certificateValidation;
+      draft.server.defaultPreviewUrlFormat = payload.defaultPreviewUrlFormat;
+      draft.server.cloudflareApiToken =
+        payload.dnsProvider === "external" ? "" : payload.cloudflareApiToken;
 
       return {
         config: draft,

@@ -29,6 +29,12 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
     const sha = "0123456789abcdef0123456789abcdef01234567";
     const markerPath = `/__preview_commit__/${sha}`;
     const hosts = [
+      { host: "pr-123--flat-site.example.test", directory: "flat-site/pr-123", protected: false },
+      {
+        host: "other--private-flat.example.test",
+        directory: "private-flat/other",
+        protected: true,
+      },
       { host: "branch.app.example.test", directory: "app/branch", protected: false },
       { host: "app.example.test", directory: "app/stable", protected: false },
       { host: "alias.example.test", directory: "app/stable", protected: false },
@@ -166,6 +172,10 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
           },
         });
       }
+      config.sites.push(
+        { ...config.sites[0], slug: "flat-site", previewUrlFormat: "flat", stableAlias: null },
+        { ...config.sites[1], slug: "private-flat", previewUrlFormat: "flat", stableAlias: null },
+      );
       const releaseId = "cccccccc-cccc-4ccc-accc-cccccccccccc";
       config.sites.push({
         ...config.sites[0],
@@ -216,8 +226,9 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
 `;
       await fs.writeFile(path.join(tempDir, "Caddyfile"), rendered + upstream);
       // Exercise the same custom Caddy binary used in production.
-      const build = await exec("docker", ["build", "-q", "-f", "docker/caddy/Dockerfile", "."]);
-      const image = build.stdout.trim();
+      const image =
+        process.env.SELFLIFY_TEST_CADDY_IMAGE ||
+        (await exec("docker", ["build", "-q", "-f", "docker/caddy/Dockerfile", "."])).stdout.trim();
       const started = await exec("docker", [
         "run",
         "--rm",
@@ -262,6 +273,7 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
     it.each([
       { host: "app.example.test", preview: false },
       { host: "alias.example.test", preview: false },
+      { host: "pr-123--flat-site.example.test", preview: true },
       { host: "branch.app.example.test", preview: true },
     ])("applies response headers on $host", async ({ host, preview }) => {
       for (const url of ["/", "/app.js", "/spa/deep/link"]) {
@@ -410,6 +422,15 @@ describe.skipIf(process.env.SELFLIFY_TEST_CADDY_HTTP !== "1")(
         expect(response.headers.get("cache-control")).toBe("private");
       },
     );
+
+    it("keeps unmatched hosts separate from protected and stable sites", async () => {
+      expect((await request("pr-123--unknown.example.test", "/")).status).toBe(404);
+      expect((await request("unknown.example.test", "/")).status).toBe(404);
+      expect((await request("other--private-flat.example.test", "/")).status).toBe(401);
+      expect(
+        (await request("pr-123--flat-site.example.test", "/")).headers.get("referrer-policy"),
+      ).toBe("no-referrer");
+    });
 
     it.each(hosts)(
       "waits for the exact SHA on $host",

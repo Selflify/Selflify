@@ -10,6 +10,7 @@ import {
   deleteDeploy,
   ensureSiteDirectories,
   getSiteDirectory,
+  getDeployUrl,
   listRecentDeploys,
   listPreviewDeployPage,
   listDeploys,
@@ -59,6 +60,17 @@ afterEach(async () => {
 });
 
 describe("site service", () => {
+  it("keeps stable and historical URLs when changing the default format", () => {
+    const config = createConfig("/var/www");
+    config.server.domain = "example.dev";
+    config.server.defaultPreviewUrlFormat = "flat";
+    const site = createSite();
+    expect(getDeployUrl(config, site, "pr-42")).toBe(`https://pr-42.${site.slug}.example.dev`);
+    site.previewUrlFormat = "flat";
+    expect(getDeployUrl(config, site, "pr-42")).toBe(`https://pr-42--${site.slug}.example.dev`);
+    expect(getDeployUrl(config, site, site.mainBranch)).toBe(`https://${site.slug}.example.dev`);
+  });
+
   it("creates the main branch directory with a placeholder file", async () => {
     const previewRootDir = await makeTempDir();
     const config = createConfig(previewRootDir);

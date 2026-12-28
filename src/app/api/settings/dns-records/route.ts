@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { isActiveAdminSession } from "@/lib/auth/guards";
 import { readOptionalSession } from "@/lib/auth/session";
+import type { SiteConfig } from "@/lib/config/schema";
 import { readSelflifyConfig } from "@/lib/config/service";
 import { dnsGateway } from "@/lib/system/cloudflare";
 import type { ManagedDnsRecord } from "@/lib/system/ports";
@@ -16,9 +17,9 @@ export type SettingsDnsRecordsPayload = {
 function buildExpectedDnsRecords(
   domain: string,
   serverIp: string,
-  siteSlugs: string[],
+  sites: SiteConfig[],
 ): ManagedDnsRecord[] {
-  return siteSlugs.flatMap((slug) => [
+  const records: ManagedDnsRecord[] = sites.flatMap(({ slug, previewUrlFormat }) => [
     {
       id: `${slug}:stable`,
       type: "A",
@@ -30,12 +31,13 @@ function buildExpectedDnsRecords(
     {
       id: `${slug}:wildcard`,
       type: "A",
-      name: `*.${slug}.${domain}`,
+      name: previewUrlFormat === "flat" ? `*.${domain}` : `*.${slug}.${domain}`,
       content: serverIp,
       proxied: false,
       ttl: 1,
     },
   ]);
+  return [...new Map(records.map((record) => [record.name, record])).values()];
 }
 
 export async function GET() {
@@ -46,11 +48,18 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
+  if (config.server.dnsProvider === "external") {
+    return NextResponse.json<SettingsDnsRecordsPayload>(
+      { records: [], message: "DNS is managed externally.", error: null },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   if (shouldMockCloudflare()) {
     const records = buildExpectedDnsRecords(
       config.server.domain,
       config.server.serverIp,
-      config.sites.map((site) => site.slug),
+      config.sites,
     );
 
     return NextResponse.json<SettingsDnsRecordsPayload>(

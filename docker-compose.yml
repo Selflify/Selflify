@@ -68,10 +68,11 @@ services:
     ports:
       - "${SELFLIFY_HTTP_BIND:+${SELFLIFY_HTTP_BIND}:}80:80"
       - "443:443"
-    networks: [default, container_apps]
+    networks: [default, container_apps, acme_dns]
     volumes:
       - upload_state:/upload-state
       - ./runtime/Caddyfile:/etc/caddy/Caddyfile
+      - ./runtime/acme-dns/caddy:/workspace/runtime/acme-dns/caddy:ro
       - caddy_admin:/run/caddy-admin
       - ./runtime/data:/data
       - ./runtime/config:/config
@@ -158,6 +159,7 @@ services:
           create_host_path: false
 
 networks:
+  acme_dns: {}
   container_apps:
     name: ${COMPOSE_PROJECT_NAME}_selflify-container-apps
 

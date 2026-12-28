@@ -180,15 +180,16 @@ jobs:
           cache-from: type=gha,scope=selflify-caddy
           cache-to: type=gha,mode=max,scope=selflify-caddy
 
-      - name: Verify CSP support in the published Caddy binaries
+      - name: Verify CSP and ACME-DNS support in the published Caddy binaries
         shell: bash
         run: |
           set -euo pipefail
           for image in selflify selflify-deploy-init selflify-caddy; do
             echo "Checking $image"
-            docker run --rm --network none --entrypoint /usr/bin/caddy \
-              "ghcr.io/selflify/$image:sha-${GITHUB_SHA}" list-modules |
-              grep -Fx 'http.handlers.selflify_csp'
+            modules=$(docker run --rm --network none --entrypoint /usr/bin/caddy \
+              "ghcr.io/selflify/$image:sha-${GITHUB_SHA}" list-modules)
+            grep -Fx 'http.handlers.selflify_csp' <<< "$modules"
+            grep -Fx 'dns.providers.acmedns' <<< "$modules"
           done
 
   publish-bootstrap:

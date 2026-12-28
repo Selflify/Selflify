@@ -1,3 +1,4 @@
+import { deployHostname, maxFlatDeployLength, previewFormatSchema } from "@/lib/config/routing";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -26,6 +27,7 @@ const permissionSchema = z.object({
       id: z.string(),
       slug: z.string().regex(siteSlugPattern),
       mainBranch: z.string().regex(deployNamePattern),
+      previewUrlFormat: previewFormatSchema.optional(),
       containerStable: z.boolean().optional(),
     }),
   ),
@@ -151,6 +153,13 @@ export async function createUploadServer(options: ServerOptions): Promise<http.S
     if (!site || (siteId && site.id !== siteId))
       throw new DeployError(403, "Token cannot deploy to this site.");
     const scope = input.deploy === site.mainBranch ? "stable:write" : "preview:write";
+    if (
+      scope === "preview:write" &&
+      site.previewUrlFormat === "flat" &&
+      input.deploy.length > maxFlatDeployLength(site.slug, auth.permissions.domain)
+    ) {
+      throw new DeployError(400, "Deploy name is too long for a flat preview hostname.");
+    }
     if (scope === "stable:write" && site.containerStable)
       throw new DeployError(409, "This site publishes its stable release from a container image.");
     if (!auth.token.scopes.includes(scope))
@@ -371,7 +380,7 @@ export async function createUploadServer(options: ServerOptions): Promise<http.S
         fresh.state = "publishing";
         fresh.publishedAt = new Date().toISOString();
         const site = authorize(auth, fresh, fresh.siteId);
-        fresh.url = `https://${fresh.deploy === site.mainBranch ? "" : `${fresh.deploy}.`}${fresh.site}.${auth.permissions.domain}`;
+        fresh.url = `https://${deployHostname(auth.permissions.domain, site, fresh.deploy)}`;
         await save(fresh);
         await publishBuild(
           options.root,

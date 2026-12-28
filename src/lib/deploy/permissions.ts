@@ -20,7 +20,13 @@ export type DeployPermissions = {
   version: 1;
   domain: string;
   previewRoot: string;
-  sites: Array<{ id: string; slug: string; mainBranch: string; containerStable?: boolean }>;
+  sites: Array<{
+    id: string;
+    slug: string;
+    mainBranch: string;
+    previewUrlFormat?: SiteConfig["previewUrlFormat"];
+    containerStable?: boolean;
+  }>;
   tokens: DeployToken[];
 };
 
@@ -45,6 +51,7 @@ export async function writeDeployPermissions(config: SelflifyConfig | null): Pro
         id: getDeploymentSiteId(site),
         slug: site.slug,
         mainBranch: site.mainBranch,
+        previewUrlFormat: site.previewUrlFormat,
         ...(site.container ? { containerStable: true } : {}),
       })) ?? [],
     // OAuth refresh credentials are panel-only and never enter the upload container.

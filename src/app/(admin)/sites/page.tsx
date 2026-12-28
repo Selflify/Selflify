@@ -1,3 +1,4 @@
+import { routingSettings } from "@/lib/config/routing";
 import Link from "next/link";
 import { Box, Button, Flex, Grid, Heading, Stack, Text } from "@chakra-ui/react";
 
@@ -40,7 +41,11 @@ export default async function SitesPage({ searchParams }: SitesPageProps) {
             All site routing, preview auth and deploy inventory live here now.
           </Text>
         </Box>
-        <CreateSiteDialog configRevision={config.configRevision} domain={config.server.domain} />
+        <CreateSiteDialog
+          defaultFormat={routingSettings(config.server).defaultPreviewUrlFormat}
+          configRevision={config.configRevision}
+          domain={config.server.domain}
+        />
       </Flex>
 
       <SitesOverviewMetrics

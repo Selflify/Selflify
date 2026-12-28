@@ -1,3 +1,5 @@
+import { PreviewFormatField } from "@/components/dns-settings";
+import { managesDns } from "@/lib/config/routing";
 import { notFound } from "next/navigation";
 import { Box, Flex, Heading, Input, Stack, Text } from "@chakra-ui/react";
 
@@ -156,6 +158,11 @@ export default async function SiteDetailsPage({ params, searchParams }: SiteDeta
                     bg="rgba(255,255,255,0.04)"
                   />
                 </FormField>
+                <PreviewFormatField
+                  domain={config.server.domain}
+                  slug={site.slug}
+                  format={site.previewUrlFormat ?? "legacy"}
+                />
                 <FormSubmitButton
                   alignSelf="flex-start"
                   bg="action.500"
@@ -225,31 +232,33 @@ export default async function SiteDetailsPage({ params, searchParams }: SiteDeta
                     </Stack>
                   </label>
                 </Stack>
-                <Stack gap="2">
-                  <label
-                    htmlFor="site-settings-stable-alias-use-cloudflare"
-                    style={{ display: "flex", alignItems: "flex-start", gap: "0.75rem" }}
-                  >
-                    <input
-                      id="site-settings-stable-alias-use-cloudflare"
-                      name="stableAliasUseCloudflare"
-                      type="checkbox"
-                      value="1"
-                      defaultChecked={site.stableAliasUseCloudflare}
-                      style={{ marginTop: "0.2rem" }}
-                    />
-                    <Stack gap="1">
-                      <Text fontSize="sm" fontWeight="700" color="whiteAlpha.900">
-                        Use Cloudflare for certificate issuance
-                      </Text>
-                      <Text color="muted" fontSize="xs">
-                        Enable this when the alias domain is managed through Cloudflare. Disable it
-                        when the alias points directly to the server and Caddy should use direct
-                        ACME validation.
-                      </Text>
-                    </Stack>
-                  </label>
-                </Stack>
+                {managesDns(config) && (
+                  <Stack gap="2">
+                    <label
+                      htmlFor="site-settings-stable-alias-use-cloudflare"
+                      style={{ display: "flex", alignItems: "flex-start", gap: "0.75rem" }}
+                    >
+                      <input
+                        id="site-settings-stable-alias-use-cloudflare"
+                        name="stableAliasUseCloudflare"
+                        type="checkbox"
+                        value="1"
+                        defaultChecked={site.stableAliasUseCloudflare}
+                        style={{ marginTop: "0.2rem" }}
+                      />
+                      <Stack gap="1">
+                        <Text fontSize="sm" fontWeight="700" color="whiteAlpha.900">
+                          Use Cloudflare for certificate issuance
+                        </Text>
+                        <Text color="muted" fontSize="xs">
+                          Enable this when the alias domain is managed through Cloudflare. Disable
+                          it when the alias points directly to the server and Caddy should use
+                          direct ACME validation.
+                        </Text>
+                      </Stack>
+                    </label>
+                  </Stack>
+                )}
                 <FormSubmitButton
                   alignSelf="flex-start"
                   bg="action.500"
@@ -382,7 +391,11 @@ export default async function SiteDetailsPage({ params, searchParams }: SiteDeta
 
             <form className="form-layout" action={deleteSiteAction.bind(null, site.slug)}>
               <input type="hidden" name="configRevision" value={String(config.configRevision)} />
-              <DeleteSiteDialog siteSlug={site.slug} siteDisplayName={siteDisplayName} />
+              <DeleteSiteDialog
+                managedDns={managesDns(config)}
+                siteSlug={site.slug}
+                siteDisplayName={siteDisplayName}
+              />
             </form>
           </Box>
         </Stack>

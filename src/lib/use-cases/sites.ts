@@ -1,3 +1,4 @@
+import { assertRouting, managesDns, routingSettings, type PreviewFormat } from "@/lib/config/routing";
 import crypto from "node:crypto";
 import { siteCspSchema, type SiteCsp } from "@/lib/config/csp";
 import { responseHeadersSchema, type ResponseHeader } from "@/lib/config/response-headers";
@@ -30,11 +31,13 @@ export type CreateSiteInput = {
   slug: string;
   name: string;
   mainBranch: string;
+  previewUrlFormat?: PreviewFormat;
 };
 
 export type UpdateSiteInput = {
   name: string;
   mainBranch: string;
+  previewUrlFormat?: PreviewFormat;
 };
 
 export type UpdateSiteStableAliasInput = {
@@ -144,6 +147,8 @@ export async function createSite(
         slug: payload.slug,
         name: formatSiteName(payload.name),
         mainBranch: payload.mainBranch,
+        previewUrlFormat:
+          payload.previewUrlFormat ?? routingSettings(draft.server).defaultPreviewUrlFormat,
         stableAlias: null,
         stableAliasAutoTls: false,
         stableAliasUseCloudflare: true,
@@ -157,6 +162,7 @@ export async function createSite(
       };
 
       draft.sites.push(site);
+      assertRouting(draft);
       createdSite = site;
 
       return {
@@ -173,7 +179,7 @@ export async function createSite(
       await removeSiteDirectory(config, createdSite);
     },
     afterApply: async (config) => {
-      if (!createdSite) return;
+      if (!createdSite || !managesDns(config)) return;
       await dnsGateway.syncSiteRecords(config, createdSite);
     },
   });
@@ -238,6 +244,7 @@ export async function updateSite(
 
       site.name = formatSiteName(payload.name);
       site.mainBranch = payload.mainBranch;
+      if (payload.previewUrlFormat) site.previewUrlFormat = payload.previewUrlFormat;
       site.updatedAt = new Date().toISOString();
       updatedSite = { ...site };
 
@@ -264,7 +271,7 @@ export async function updateSite(
       await removeDeployDirectory(config, updatedSite, updatedSite.mainBranch);
     },
     afterApply: async (config) => {
-      if (!updatedSite) return;
+      if (!updatedSite || !managesDns(config)) return;
       await dnsGateway.syncSiteRecords(config, updatedSite);
     },
   });
@@ -441,7 +448,7 @@ export async function deleteSite(
 
       const errors: string[] = [];
 
-      if (payload.removeDnsRecords) {
+      if (payload.removeDnsRecords && managesDns(config)) {
         try {
           await dnsGateway.deleteSiteRecords(config, removedSite);
         } catch (error) {

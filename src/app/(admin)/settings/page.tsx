@@ -1,3 +1,5 @@
+import { DnsSettings } from "@/components/dns-settings";
+import { managesDns, routingSettings } from "@/lib/config/routing";
 import { Box, Heading, Input, Stack, Text } from "@chakra-ui/react";
 
 import { saveAdminAccessAction, saveServerSettingsAction } from "@/app/actions";
@@ -92,6 +94,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 bg="rgba(255,255,255,0.04)"
               />
             </FormField>
+            <DnsSettings
+              domain={config.server.domain}
+              initial={routingSettings(config.server)}
+              hasToken={!!config.server.cloudflareApiToken}
+            />
             <FormSubmitButton
               alignSelf="flex-start"
               bg="action.500"
@@ -99,7 +106,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               _hover={{ bg: "action.600" }}
               pendingText="Applying infrastructure"
               confirmTitle="Apply infrastructure changes"
-              confirmMessage="Save infrastructure settings and update Cloudflare DNS records for all configured sites?"
+              confirmMessage="Apply DNS, certificate and server settings for this installation?"
             >
               Save infrastructure
             </FormSubmitButton>
@@ -172,15 +179,19 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
         </form>
       </Box>
 
-      <CloudflareTokenSection
-        configRevision={config.configRevision}
-        maskedToken={
-          config.server.cloudflareApiToken
-            ? maskCloudflareToken(config.server.cloudflareApiToken)
-            : null
-        }
-      />
-      <SettingsDnsRecordsCard />
+      {managesDns(config) && (
+        <>
+          <CloudflareTokenSection
+            configRevision={config.configRevision}
+            maskedToken={
+              config.server.cloudflareApiToken
+                ? maskCloudflareToken(config.server.cloudflareApiToken)
+                : null
+            }
+          />
+          <SettingsDnsRecordsCard />
+        </>
+      )}
 
       <Box
         rounded="2xl"

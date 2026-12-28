@@ -1,5 +1,7 @@
 "use client";
 
+import { PreviewFormatField } from "@/components/dns-settings";
+import type { PreviewFormat } from "@/lib/config/routing";
 import { useState } from "react";
 import { Button, Dialog, Input, Portal, Stack, Text } from "@chakra-ui/react";
 
@@ -9,10 +11,11 @@ import { FormSubmitButton } from "@/components/form-submit-button";
 
 type CreateSiteDialogProps = {
   configRevision: number;
+  defaultFormat: PreviewFormat;
   domain: string;
 };
 
-export function CreateSiteDialog({ configRevision, domain }: CreateSiteDialogProps) {
+export function CreateSiteDialog({ configRevision, domain, defaultFormat }: CreateSiteDialogProps) {
   const [open, setOpen] = useState(false);
   const [slug, setSlug] = useState("");
 
@@ -92,6 +95,7 @@ export function CreateSiteDialog({ configRevision, domain }: CreateSiteDialogPro
                       bg="rgba(255,255,255,0.04)"
                     />
                   </FormField>
+                  <PreviewFormatField domain={domain} slug={slug} format={defaultFormat} />
                 </Stack>
               </Dialog.Body>
 

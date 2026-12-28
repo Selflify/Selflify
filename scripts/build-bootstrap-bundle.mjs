@@ -17,6 +17,7 @@ const bundleEntries = [
   "bootstrap",
   "docker",
   "docker-compose.yml",
+  "docker-compose.acme-dns.yml",
   "next-env.d.ts",
   "next.config.ts",
   "package.json",

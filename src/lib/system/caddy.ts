@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { assertRouting, maxFlatDeployLength, routingSettings } from "@/lib/config/routing";
+import { loadAcmeDns } from "@/lib/system/acme-dns";
 import { siteCspSchema } from "@/lib/config/csp";
 import { responseHeadersSchema } from "@/lib/config/response-headers";
 import type { SelflifyConfig, SiteConfig } from "@/lib/config/schema";
@@ -296,9 +298,11 @@ ${renderCommonSiteImports(useManagedTls)}
 `;
 }
 
-function renderStableBlock(config: SelflifyConfig, site: SiteConfig): string {
-  const usesManagedTls = Boolean(config.server.cloudflareApiToken) && !shouldMockCloudflare();
-
+function renderStableBlock(
+  config: SelflifyConfig,
+  site: SiteConfig,
+  usesManagedTls: boolean,
+): string {
   return renderStableHostBlock(
     [`${site.slug}.${config.server.domain}`],
     config,
@@ -313,6 +317,7 @@ function renderStableAliasBlock(config: SelflifyConfig, site: SiteConfig): strin
   }
 
   const usesManagedTls =
+    config.server.dnsProvider !== "external" &&
     Boolean(config.server.cloudflareApiToken) &&
     !shouldMockCloudflare() &&
     site.stableAliasUseCloudflare;
@@ -322,36 +327,67 @@ function renderStableAliasBlock(config: SelflifyConfig, site: SiteConfig): strin
     : renderStableHostBlock([`http://${site.stableAlias}`], config, site, false);
 }
 
-function renderPreviewBlock(config: SelflifyConfig, site: SiteConfig): string {
+function renderPreviewHandlers(config: SelflifyConfig, site: SiteConfig, deploy: string) {
   const previewRoot = path.join(getEffectivePreviewRoot(config), site.slug).replace(/\\/g, "/");
+  const auth = site.previewAuth;
   const authBlock =
-    site.previewAuth.enabled && site.previewAuth.login && site.previewAuth.passwordHash
-      ? `
-        basic_auth {
-            ${site.previewAuth.login} ${site.previewAuth.passwordHash}
-        }
+    auth.enabled && auth.login && auth.passwordHash
+      ? `    basic_auth {
+        ${auth.login} ${auth.passwordHash}
+    }
 `
       : "";
-  const previewHost = getSitePreviewWildcardHost(config, site);
+  return `${authBlock}    root * ${previewRoot}/${deploy}
+    ${renderSiteHandlers(site, "preview")}`;
+}
 
-  return `${withDevScheme(previewHost)} {
-    import common_site
+function renderLegacyPreview(config: SelflifyConfig, site: SiteConfig, tls: string) {
+  const deploy = `{labels.${config.server.domain.split(".").length + 1}}`;
+  return `${withDevScheme(getSitePreviewWildcardHost(config, site))} {
+${tls}    import common_site
 
-${authBlock}    root * ${previewRoot}/{labels.3}
-    ${renderSiteHandlers(site, "preview")}
+${renderPreviewHandlers(config, site, deploy)}
 }
 `;
 }
 
-function renderSiteBlocks(config: SelflifyConfig, site: SiteConfig): string {
-  return [
-    renderStableBlock(config, site),
-    renderStableAliasBlock(config, site),
-    renderPreviewBlock(config, site),
-  ]
-    .filter(Boolean)
-    .join("\n");
+function renderFlatPreviews(config: SelflifyConfig, sites: SiteConfig[], tls: string) {
+  const domain = config.server.domain;
+  const routes = sites.map((site, index) => {
+    const handlers = renderPreviewHandlers(config, site, "{flatDeploy}");
+    return `    @flat${index} vars {flatSite} ${site.slug}
+    handle @flat${index} {
+${handlers.replace(/^/gm, "    ")}
+    }`;
+  });
+  const mappings = sites.map(({ slug }) => {
+    const max = maxFlatDeployLength(slug, domain) - 1;
+    return `        ~^([a-z0-9][a-z0-9-]{0,${max}})--${slug}[.]${domain.replaceAll(".", "[.]")}$ ${slug} \${1}`;
+  });
+  // Unmatched requests must not fall through to a site's root or the admin panel.
+  const dispatch = routes.length
+    ? `    map {host} {flatSite} {flatDeploy} {
+${mappings.join("\n")}
+    }
+${routes.join("\n")}
+`
+    : "";
+  return `${withDevScheme(`*.${domain}`)} {
+${tls}    import common_site
+${dispatch}    handle {
+        respond 404
+    }
 }
+`;
+}
+
+const directPreviewTls = `    tls {
+        on_demand
+        issuer acme {
+            disable_tlsalpn_challenge
+        }
+    }
+`;
 
 function renderSelflifyPanelBlocks(config: SelflifyConfig): string {
   if (!isAdminConfigured(config) && !isDevelopmentRuntime()) {
@@ -373,6 +409,9 @@ function renderSelflifyPanelBlocks(config: SelflifyConfig): string {
     import common_site
     import panel_security_headers
 
+    handle /api/internal/allow-preview {
+        respond 404
+    }
     handle /api/deploy/v1/images {
         request_body {
             max_size 4KiB
@@ -419,13 +458,36 @@ function renderSelflifyPanelBlocks(config: SelflifyConfig): string {
 }
 
 export function generateCaddyfile(config: SelflifyConfig): string {
-  const usesManagedTls = Boolean(config.server.cloudflareApiToken) && !shouldMockCloudflare();
-  const autoHttps =
-    isDevelopmentRuntime() || !isAdminConfigured(config) ? "    auto_https off\n" : "";
-  const siteBlocks = config.sites
-    .slice()
-    .sort((left, right) => left.slug.localeCompare(right.slug))
-    .map((site) => renderSiteBlocks(config, site))
+  assertRouting(config);
+  const { certificateValidation } = routingSettings(config.server);
+  const usesManagedTls =
+    certificateValidation === "cloudflare" &&
+    Boolean(config.server.cloudflareApiToken) &&
+    !shouldMockCloudflare();
+  const automatic = !isDevelopmentRuntime() && isAdminConfigured(config);
+  const acmeDns =
+    automatic && certificateValidation === "acme-dns" ? loadAcmeDns(config.server.domain) : null;
+  const onDemand = automatic && certificateValidation === "http-01";
+  const autoHttps = !automatic
+    ? "    auto_https off\n"
+    : onDemand
+      ? `    on_demand_tls {
+        ask http://${getEffectiveSelflifyUpstream(config)}/api/internal/allow-preview
+    }
+`
+      : "";
+  const tls = (slug?: string) => (acmeDns ? acmeDns(slug) : onDemand ? directPreviewTls : "");
+  const sites = config.sites.slice().sort((a, b) => a.slug.localeCompare(b.slug));
+  const flat = sites.filter((site) => site.previewUrlFormat === "flat");
+  const siteBlocks = [
+    ...sites.flatMap((site) => [
+      renderStableBlock(config, site, usesManagedTls),
+      renderStableAliasBlock(config, site),
+      site.previewUrlFormat === "flat" ? "" : renderLegacyPreview(config, site, tls(site.slug)),
+    ]),
+    flat.length || acmeDns ? renderFlatPreviews(config, flat, tls()) : "",
+  ]
+    .filter(Boolean)
     .join("\n");
 
   return `{

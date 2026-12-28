@@ -10,6 +10,11 @@ import {
   clearSetupAccess,
   grantSetupAccess,
 } from "@/lib/auth/setup-access";
+import {
+  dnsProviderSchema,
+  previewFormatSchema,
+  certificateValidationSchema,
+} from "@/lib/config/routing";
 import type { SiteCsp } from "@/lib/config/csp";
 import type { ResponseHeader } from "@/lib/config/response-headers";
 import { deployNamePattern, siteSlugPattern } from "@/lib/config/schema";
@@ -78,11 +83,13 @@ function rethrowIfRedirectError(error: unknown): void | never {
   }
 }
 
-const domainFieldSchema = z.string().trim().min(3, "Enter the primary domain.");
-const serverIpFieldSchema = z
+const domainFieldSchema = z
   .string()
   .trim()
-  .min(1, "Enter the server IP address.");
+  .min(3, "Enter the primary domain.")
+  .transform(normalizeHostname)
+  .refine(isValidHostname, "Enter a valid primary domain.");
+const serverIpFieldSchema = z.string().trim().min(1, "Enter the server IP address.");
 const caddyContactEmailFieldSchema = z
   .string()
   .trim()
@@ -98,6 +105,24 @@ const setupAccessSchema = z.object({
   setupToken: z.string().trim().min(1, "Enter the setup token."),
 });
 
+const routingFields = {
+  dnsProvider: dnsProviderSchema.optional(),
+  certificateValidation: certificateValidationSchema.optional(),
+  defaultPreviewUrlFormat: previewFormatSchema.optional(),
+};
+
+function readRoutingFields(formData: FormData) {
+  return {
+    dnsProvider: formData.get("dnsProvider") ?? undefined,
+    certificateValidation: formData.get("certificateValidation") ?? undefined,
+    defaultPreviewUrlFormat: formData.get("defaultPreviewUrlFormat") ?? undefined,
+    cloudflareApiToken:
+      getQueryValue(formData, "dnsProvider") === "external"
+        ? ""
+        : getQueryValue(formData, "cloudflareApiToken"),
+  };
+}
+
 const setupSchema = z
   .object({
     login: z.string().trim().min(3).max(128),
@@ -106,9 +131,19 @@ const setupSchema = z
     domain: domainFieldSchema,
     serverIp: serverIpFieldSchema,
     caddyContactEmail: caddyContactEmailFieldSchema,
-    cloudflareApiToken: cloudflareTokenFieldSchema,
+    ...routingFields,
+    cloudflareApiToken: z.string(),
   })
   .superRefine((value, context) => {
+    if (value.dnsProvider !== "external") {
+      const token = cloudflareTokenFieldSchema.safeParse(value.cloudflareApiToken);
+      if (!token.success)
+        context.addIssue({
+          code: "custom",
+          message: token.error.issues[0].message,
+          path: ["cloudflareApiToken"],
+        });
+    }
     if (value.password !== value.passwordConfirm) {
       context.addIssue({
         code: "custom",
@@ -129,7 +164,7 @@ export async function setupAction(formData: FormData) {
       domain: getQueryValue(formData, "domain"),
       serverIp: getQueryValue(formData, "serverIp"),
       caddyContactEmail: getQueryValue(formData, "caddyContactEmail"),
-      cloudflareApiToken: getQueryValue(formData, "cloudflareApiToken"),
+      ...readRoutingFields(formData),
     });
 
     await runInitialSetup(payload);
@@ -165,6 +200,7 @@ const createSiteSchema = z.object({
   slug: z.string().trim().regex(siteSlugPattern),
   name: z.string().trim().min(2).max(120),
   mainBranch: z.string().trim().regex(deployNamePattern),
+  previewUrlFormat: previewFormatSchema.optional(),
 });
 
 const deleteSiteSchema = z.object({
@@ -181,6 +217,7 @@ export async function createSiteAction(formData: FormData) {
       slug: getQueryValue(formData, "slug"),
       name: getQueryValue(formData, "name"),
       mainBranch: getQueryValue(formData, "mainBranch"),
+      previewUrlFormat: formData.get("previewUrlFormat") ?? undefined,
     });
 
     await createSite(payload, expectedRevision);
@@ -204,6 +241,7 @@ const updateSiteSchema = z.object({
   slug: z.string().trim().regex(siteSlugPattern),
   name: z.string().trim().min(2).max(120),
   mainBranch: z.string().trim().regex(deployNamePattern),
+  previewUrlFormat: previewFormatSchema.optional(),
 });
 
 const updateSiteStableAliasSchema = z.object({
@@ -249,6 +287,7 @@ export async function updateSiteAction(siteSlug: string, formData: FormData) {
       slug: siteSlug,
       name: getQueryValue(formData, "name"),
       mainBranch: getQueryValue(formData, "mainBranch"),
+      previewUrlFormat: formData.get("previewUrlFormat") ?? undefined,
     });
 
     await updateSite(siteSlug, payload, expectedRevision);
@@ -445,6 +484,8 @@ export async function deleteSiteAction(siteSlug: string, formData: FormData) {
 }
 
 const serverSettingsSchema = z.object({
+  ...routingFields,
+  cloudflareApiToken: z.union([z.literal(""), cloudflareTokenFieldSchema]),
   domain: domainFieldSchema,
   serverIp: serverIpFieldSchema,
   caddyContactEmail: caddyContactEmailFieldSchema,
@@ -480,6 +521,7 @@ export async function saveServerSettingsAction(formData: FormData) {
 
   try {
     const payload = serverSettingsSchema.parse({
+      ...readRoutingFields(formData),
       domain: getQueryValue(formData, "domain"),
       serverIp: getQueryValue(formData, "serverIp"),
       caddyContactEmail: getQueryValue(formData, "caddyContactEmail"),

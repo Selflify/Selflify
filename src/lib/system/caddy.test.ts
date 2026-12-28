@@ -62,6 +62,72 @@ describe("generateCaddyfile", () => {
     vi.unstubAllEnvs();
   });
 
+  it("uses one external registration for the base wildcard and one per Legacy site", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "selflify-acmedns-"));
+    try {
+      vi.stubEnv("SELFLIFY_CONFIG_PATH", path.join(dir, "config.json"));
+      vi.stubEnv("SELFLIFY_DEV_MODE", "0");
+      vi.stubEnv("SELFLIFY_MOCK_CLOUDFLARE", "0");
+      const config = createConfig(createSite());
+      config.server.dnsProvider = "external";
+      config.server.certificateValidation = "acme-dns";
+      config.sites.push(createSite({ slug: "docs", previewUrlFormat: "flat" }));
+      expect(() => generateCaddyfile(config)).toThrow("mapping.json");
+      const base = path.join(dir, "acme-dns");
+      await fs.mkdir(path.join(base, "caddy"), { recursive: true });
+      const map: Record<string, unknown> = {};
+      for (const [slug, domain] of [
+        ["app", "app.example.dev"],
+        ["root", "example.dev"],
+      ]) {
+        map[`*.${domain}`] = {
+          target: `${slug}.acme.example.dev`,
+          challenge: `_acme-challenge.${domain}`,
+          credentials_file: `caddy/${slug}.json`,
+        };
+        await fs.writeFile(
+          path.join(base, "caddy", slug + ".json"),
+          JSON.stringify({
+            username: "test",
+            password: "private-secret",
+            subdomain: slug,
+            server_url: "http://acme-dns:8080",
+          }),
+        );
+      }
+      await fs.writeFile(path.join(base, "mapping.json"), JSON.stringify(map));
+      const text = generateCaddyfile(config);
+      expect(text.match(/dns acmedns /g)).toHaveLength(2);
+      expect(text).toContain("dns_challenge_override_domain app.acme.example.dev");
+      expect(text).toContain("dns_challenge_override_domain root.acme.example.dev");
+      expect(text).not.toContain("*.docs.example.dev");
+      expect(text).not.toMatch(/cloudflare|cf-token|private-secret/);
+      config.sites[1].previewUrlFormat = "legacy";
+      expect(() => generateCaddyfile(config)).toThrow("*.docs.example.dev");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires explicit authorization before issuing individual preview certificates", () => {
+    const config = createConfig(createSite({ previewUrlFormat: "flat" }));
+    config.server.dnsProvider = "external";
+    config.server.certificateValidation = "http-01";
+    expect(generateCaddyfile(config)).toContain(
+      "ask http://selflify:3000/api/internal/allow-preview",
+    );
+    expect(generateCaddyfile(config)).toContain("disable_tlsalpn_challenge");
+  });
+
+  it("rejects ambiguous flat site slugs and collisions with other sites", () => {
+    const config = createConfig(createSite({ previewUrlFormat: "flat" }));
+    config.sites.push(createSite({ slug: "pr-1--app" }));
+    expect(() => generateCaddyfile(config)).toThrow("conflicts");
+    config.sites.shift();
+    config.sites[0].previewUrlFormat = "flat";
+    expect(() => generateCaddyfile(config)).toThrow("consecutive dashes");
+  });
+
   it("serves first launch on HTTP until the admin is configured", () => {
     vi.stubEnv("SELFLIFY_DEV_MODE", "0");
     const config = createDefaultConfig();

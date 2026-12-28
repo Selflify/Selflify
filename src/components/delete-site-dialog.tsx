@@ -37,6 +37,7 @@ const dangerButtonStyles: ButtonProps = {
 type DeleteSiteDialogProps = {
   siteSlug: string;
   siteDisplayName: string;
+  managedDns: boolean;
 };
 
 function DeleteOptionRow({
@@ -90,7 +91,7 @@ function DeleteOptionRow({
   );
 }
 
-export function DeleteSiteDialog({ siteSlug, siteDisplayName }: DeleteSiteDialogProps) {
+export function DeleteSiteDialog({ siteSlug, siteDisplayName, managedDns }: DeleteSiteDialogProps) {
   const { pending } = useFormStatus();
   const [open, setOpen] = useState(false);
   const [confirmValue, setConfirmValue] = useState("");
@@ -147,8 +148,10 @@ export function DeleteSiteDialog({ siteSlug, siteDisplayName }: DeleteSiteDialog
               <Dialog.Body pt="5">
                 <Stack gap="4">
                   <Text color="muted">
-                    Delete {siteSlug} from configuration? Optional cleanup steps can also remove
-                    server files and managed DNS records.
+                    Delete {siteSlug} from configuration?{" "}
+                    {managedDns
+                      ? "Choose which files and DNS records to remove."
+                      : "External DNS records will be left unchanged."}
                   </Text>
 
                   <Stack gap="3">
@@ -164,12 +167,14 @@ export function DeleteSiteDialog({ siteSlug, siteDisplayName }: DeleteSiteDialog
                       label="Remove files from server"
                       description={`Delete /var/www/${siteSlug} permanently instead of keeping it in orphan storage.`}
                     />
-                    <DeleteOptionRow
-                      checked={removeDnsRecords}
-                      onChange={setRemoveDnsRecords}
-                      label="Remove DNS records"
-                      description="Delete the managed canonical and wildcard Cloudflare records for this subdomain."
-                    />
+                    {managedDns && (
+                      <DeleteOptionRow
+                        checked={removeDnsRecords}
+                        onChange={setRemoveDnsRecords}
+                        label="Remove DNS records"
+                        description="Delete Cloudflare records specific to this site. Shared wildcard records are kept."
+                      />
+                    )}
                   </Stack>
 
                   <FormField

@@ -18,7 +18,7 @@ Implemented:
 - setup/login flow plus a combined `Sites` overview instead of separate dashboard + sites lists
 - site details and global settings screens
 - generated `runtime/Caddyfile` with zero-downtime reload hooks
-- Cloudflare DNS sync adapter
+- Cloudflare or external DNS, ACME-DNS and per-site preview URL formats
 - config operations with revision checks, backups and rollback hooks
 - cleanup script for stale preview deploys and orphaned site directories
 - scheduled cleanup worker in `docker-compose`
@@ -108,7 +108,56 @@ In local development, the recommended behavior is:
 - `/login`: sign in with the configured credentials
 - `/sites`: metrics + site inventory + site creation modal
 - `/sites/[site]`: update the site, inspect deploys, remove preview deploys or delete the site
-- `/settings`: domain, Caddy, Cloudflare and credentials settings
+- `/settings` manages the domain, DNS, Caddy and credentials
+
+## DNS and preview addresses
+
+Choose the DNS provider during setup or in **Settings → Infrastructure → DNS & TLS**. Existing installations keep Cloudflare and Legacy routing until you change them. External DNS leaves records at your provider untouched, including when you delete a site. A previously saved Cloudflare token stays dormant in this mode. Selflify does not need a RU-CENTER token.
+
+| Preview URL format | Example | Wildcard certificate |
+| --- | --- | --- |
+| Legacy | `pr-123.app.example.com` | `*.app.example.com` |
+| Flat | `pr-123--app.example.com` | `*.example.com` |
+
+The default applies only to new sites. Select a format at creation or in **Site → Configuration**. Changing an existing site changes all its preview URLs. The stable address `app.example.com` and the deploy directories stay the same. Flat slugs cannot contain `--`. The combined deploy name, separator and slug must fit in a 63-character DNS label.
+
+With external DNS, point the apex and `*` to the server. Keep explicit A records for each Legacy site and its wildcard. For example, keep `app` and `*.app` when you configure `_acme-challenge.app`. Check for conflicts with existing names before publishing the wildcard.
+
+### ACME-DNS
+
+Caddy validates the primary wildcard and each Legacy wildcard separately. Use one [ACME-DNS registration](https://github.com/acme-dns/acme-dns#register-endpoint) per wildcard. On the primary DNS service, point `_acme-challenge` and each `_acme-challenge.<legacy-site>` at the respective registration's `fulldomain` with CNAME records. New Flat sites reuse the primary wildcard. The panel and independent HTTPS aliases use direct certificate validation in external mode.
+
+Place the public mapping in `runtime/acme-dns/mapping.json` next to the configuration file. Use the actual hostnames from registration, without trailing dots in the mapping.
+
+```json
+{
+  "*.example.com": {
+    "challenge": "_acme-challenge.example.com",
+    "target": "first-id.acme.example.com",
+    "credentials_file": "caddy/root.json"
+  },
+  "*.app.example.com": {
+    "challenge": "_acme-challenge.app.example.com",
+    "target": "second-id.acme.example.com",
+    "credentials_file": "caddy/app.json"
+  }
+}
+```
+
+Each private JSON file under `runtime/acme-dns/caddy/` contains the registration's `username`, `password`, `subdomain` and the API's `server_url`. Keep credentials and database backups private. Use owner-only permissions. The panel, deploy-init and Caddy must see the credentials at the same absolute path. Missing or duplicate registrations prevent applying the new configuration.
+
+For the optional standalone ACME-DNS service, run the primary Compose stack first. Place the existing SQLite database in `runtime/acme-dns/db/acme-dns.db` and the [server configuration](https://github.com/acme-dns/acme-dns/blob/v2.0.2/config.cfg) in `runtime/acme-dns/server/config.cfg`. Set the database path to `/var/lib/acme-dns/acme-dns.db`, disable registration after provisioning, and use `http://acme-dns:8080` for the private API. The Compose file publishes only UDP and TCP 53. Set the bind IP to an address on the server and adjust the network name if the primary Compose project has a different name.
+
+```sh
+SELFLIFY_DNS_BIND_IP=192.0.2.10 SELFLIFY_ACME_NETWORK=selflify_acme_dns \
+  docker compose -p selflify-acme-dns -f docker-compose.acme-dns.yml up -d
+```
+
+Delegate only the verification subzone (for example `acme.example.com`) to this server. Confirm public SOA, NS and CNAME answers before enabling ACME-DNS. Keep the service and its SQLite volume across updates. Registering again would change the CNAME targets.
+
+### Individual preview certificates
+
+HTTP-01 issues a certificate per preview hostname on first use. Caddy asks the panel to verify the hostname and deployment directory before ordering. Allow public inbound traffic on port 80. Account for certificate authority rate limits when choosing this mode.
 
 ## Site response headers
 
@@ -281,7 +330,7 @@ The GitHub deploy workflow does not seed runtime config anymore. It expects the 
 already, with `runtime/selflify.config.json` and `runtime/Caddyfile` persisted on disk.
 
 For production deployments, GitHub Actions sets `SELFLIFY_IMAGE_TAG=sha-<commit>` in the server's
-`.env` so all services use the same release. The workflow checks the CSP module in the published
+`.env` so all services use the same release. The workflow checks the CSP and ACME-DNS modules in the published
 panel, deploy-init and Caddy images. After Compose starts the stack, it verifies each service's
 image tag, image ID and state, including the completed deploy-init job and the optional container
 runner when enabled. Fresh installations default to the `stable` tag.
@@ -292,7 +341,7 @@ What still happens in the UI after bootstrap:
 - unlock setup with `SELFLIFY_SETUP_TOKEN` from `/opt/selflify/.env`
 - create the first account
 - enter the main domain, public server IP and Caddy contact email
-- paste the Cloudflare API token during first-start setup
+- choose an external DNS provider or enter a Cloudflare API token
 - after setup, use the configured HTTPS domain
 
 To enable public HTTP redirects after setup, run `sudo python3 bootstrap/enable-public-http.py`
