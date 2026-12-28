@@ -119,6 +119,38 @@ describe("generateCaddyfile", () => {
     expect(generateCaddyfile(config)).toContain("disable_tlsalpn_challenge");
   });
 
+  it("issues stable certificates even when a flat preview wildcard uses on-demand TLS", () => {
+    const config = createConfig(createSite({ previewUrlFormat: "flat" }));
+    config.sites.push(
+      createSite({ slug: "docs", stableAlias: "docs-alias.example.dev", stableAliasAutoTls: true }),
+      createSite({ slug: "tools", stableAlias: "http-only.example.dev" }),
+    );
+    config.server.dnsProvider = "external";
+    config.server.certificateValidation = "http-01";
+    const text = generateCaddyfile(config);
+    for (const host of ["app", "docs", "tools", "docs-alias"]) {
+      expect(text).toContain(`\n${host}.example.dev {\n    tls force_automate\n`);
+    }
+    expect(text).toContain("http://http-only.example.dev {\n    import common_headers");
+    expect(text).toContain("*.example.dev {\n    tls {\n        on_demand");
+    expect(text).not.toContain("dns cloudflare");
+  });
+
+  it("keeps explicitly managed aliases valid when previews use HTTP-01", () => {
+    const config = createConfig(
+      createSite({
+        previewUrlFormat: "flat",
+        stableAlias: "www.example.com",
+        stableAliasAutoTls: true,
+      }),
+    );
+    config.server.certificateValidation = "http-01";
+    const text = generateCaddyfile(config);
+    expect(text).toContain("www.example.com {\n    import tls_cf");
+    expect(text).toContain("(tls_cf) {\n    tls force_automate {\n        dns cloudflare cf-token");
+    expect(text).toContain("app.example.dev {\n    tls force_automate");
+  });
+
   it("rejects ambiguous flat site slugs and collisions with other sites", () => {
     const config = createConfig(createSite({ previewUrlFormat: "flat" }));
     config.sites.push(createSite({ slug: "pr-1--app" }));

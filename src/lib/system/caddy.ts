@@ -1,7 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { assertRouting, maxFlatDeployLength, routingSettings } from "@/lib/config/routing";
+import {
+  assertRouting,
+  managesDns,
+  maxFlatDeployLength,
+  routingSettings,
+} from "@/lib/config/routing";
 import { loadAcmeDns } from "@/lib/system/acme-dns";
 import { siteCspSchema } from "@/lib/config/csp";
 import { responseHeadersSchema } from "@/lib/config/response-headers";
@@ -25,25 +30,21 @@ import {
   shouldSkipCaddyReload,
 } from "@/lib/system/runtime";
 
-function renderTlsBlock(token: string): string {
+function renderTlsBlock(token: string, forceAutomate: boolean): string {
   if (!token) {
     return "";
   }
 
   return `
 (tls_cf) {
-    tls {
+    tls${forceAutomate ? " force_automate" : ""} {
         dns cloudflare ${token}
     }
 }
 `;
 }
 
-function renderCommonSiteImports(hasToken: boolean): string {
-  return hasToken
-    ? "    import tls_cf\n    import common_headers\n    import static_cache"
-    : "    import common_headers\n    import static_cache";
-}
+const commonSiteImports = "    import common_headers\n    import static_cache";
 
 type CaddyCommandSpec = {
   command: string;
@@ -270,27 +271,26 @@ function renderSiteHandlers(site: SiteConfig, scope: "stable" | "preview"): stri
 }
 
 function renderStableHostBlock(
-  hosts: string[],
+  host: string,
   config: SelflifyConfig,
   site: SiteConfig,
-  useManagedTls: boolean,
+  tls: string,
 ): string {
   const previewRoot = path.join(getEffectivePreviewRoot(config), site.slug).replace(/\\/g, "/");
-  const stableHosts = hosts.map(withDevScheme).join(", ");
+  const stableHost = withDevScheme(host);
   const handlers = renderSiteHandlers(site, "stable");
 
   const release = site.container?.active;
   if (release) {
-    const tls = useManagedTls ? "    import tls_cf\n" : "";
-    return `${stableHosts} {
+    return `${stableHost} {
 ${tls}    import common_headers
     ${handlers}
 }
 `;
   }
 
-  return `${stableHosts} {
-${renderCommonSiteImports(useManagedTls)}
+  return `${stableHost} {
+${tls}${commonSiteImports}
 
     root * ${previewRoot}/${site.mainBranch}
     ${handlers}
@@ -298,33 +298,18 @@ ${renderCommonSiteImports(useManagedTls)}
 `;
 }
 
-function renderStableBlock(
+function renderStableAliasBlock(
   config: SelflifyConfig,
   site: SiteConfig,
-  usesManagedTls: boolean,
+  directTls: string,
+  managedTls: string,
 ): string {
-  return renderStableHostBlock(
-    [`${site.slug}.${config.server.domain}`],
-    config,
-    site,
-    usesManagedTls,
-  );
-}
-
-function renderStableAliasBlock(config: SelflifyConfig, site: SiteConfig): string {
-  if (!site.stableAlias) {
-    return "";
+  if (!site.stableAlias) return "";
+  if (!site.stableAliasAutoTls) {
+    return renderStableHostBlock(`http://${site.stableAlias}`, config, site, "");
   }
-
-  const usesManagedTls =
-    config.server.dnsProvider !== "external" &&
-    Boolean(config.server.cloudflareApiToken) &&
-    !shouldMockCloudflare() &&
-    site.stableAliasUseCloudflare;
-
-  return site.stableAliasAutoTls
-    ? renderStableHostBlock([site.stableAlias], config, site, usesManagedTls)
-    : renderStableHostBlock([`http://${site.stableAlias}`], config, site, false);
+  const tls = site.stableAliasUseCloudflare && managedTls ? managedTls : directTls;
+  return renderStableHostBlock(site.stableAlias, config, site, tls);
 }
 
 function renderPreviewHandlers(config: SelflifyConfig, site: SiteConfig, deploy: string) {
@@ -460,10 +445,9 @@ function renderSelflifyPanelBlocks(config: SelflifyConfig): string {
 export function generateCaddyfile(config: SelflifyConfig): string {
   assertRouting(config);
   const { certificateValidation } = routingSettings(config.server);
-  const usesManagedTls =
-    certificateValidation === "cloudflare" &&
-    Boolean(config.server.cloudflareApiToken) &&
-    !shouldMockCloudflare();
+  const cloudflareToken =
+    managesDns(config) && !shouldMockCloudflare() ? config.server.cloudflareApiToken : "";
+  const usesManagedTls = certificateValidation === "cloudflare" && Boolean(cloudflareToken);
   const automatic = !isDevelopmentRuntime() && isAdminConfigured(config);
   const acmeDns =
     automatic && certificateValidation === "acme-dns" ? loadAcmeDns(config.server.domain) : null;
@@ -479,10 +463,18 @@ export function generateCaddyfile(config: SelflifyConfig): string {
   const tls = (slug?: string) => (acmeDns ? acmeDns(slug) : onDemand ? directPreviewTls : "");
   const sites = config.sites.slice().sort((a, b) => a.slug.localeCompare(b.slug));
   const flat = sites.filter((site) => site.previewUrlFormat === "flat");
+  // An on-demand wildcard has no certificate of its own. Without force_automate,
+  // Caddy skips issuance for the exact hosts it expects the wildcard to cover.
+  const directTls = onDemand ? "    tls force_automate\n" : "";
+  const managedTls = cloudflareToken ? "    import tls_cf\n" : "";
+  const stableTls = usesManagedTls ? managedTls : directTls;
+  const managedAlias = sites.some(
+    (site) => site.stableAlias && site.stableAliasAutoTls && site.stableAliasUseCloudflare,
+  );
   const siteBlocks = [
     ...sites.flatMap((site) => [
-      renderStableBlock(config, site, usesManagedTls),
-      renderStableAliasBlock(config, site),
+      renderStableHostBlock(`${site.slug}.${config.server.domain}`, config, site, stableTls),
+      renderStableAliasBlock(config, site, directTls, managedTls),
       site.previewUrlFormat === "flat" ? "" : renderLegacyPreview(config, site, tls(site.slug)),
     ]),
     flat.length || acmeDns ? renderFlatPreviews(config, flat, tls()) : "",
@@ -494,7 +486,7 @@ export function generateCaddyfile(config: SelflifyConfig): string {
 ${renderAdminBlock(config)}
     email ${config.server.caddyContactEmail}
 ${autoHttps}}
-${renderTlsBlock(usesManagedTls ? config.server.cloudflareApiToken : "")}
+${renderTlsBlock(usesManagedTls || managedAlias ? cloudflareToken : "", onDemand)}
 (common_headers) {
     header {
 ${Object.entries(commonResponseHeaders)
@@ -523,7 +515,7 @@ ${Object.entries(commonResponseHeaders)
 }
 
 (common_site) {
-${renderCommonSiteImports(usesManagedTls)}
+${usesManagedTls ? managedTls : ""}${commonSiteImports}
 
     encode gzip zstd
 
